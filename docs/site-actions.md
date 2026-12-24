@@ -1,22 +1,24 @@
-# 怎样为某个网站增加受限动作
+English | [简体中文](site-actions.zh-CN.md)
 
-通用步骤能打开、读取、点击和填写。某个网站上的任务如果用这些步骤做不稳，可以让你本机的编程 agent 为它加几个专用动作。仓库里不附带现成的动作，下面是做法和可直接改用的提示词。
+# Adding restricted actions for one website
 
-## 原则
+The generic steps can open, read, click and type. If a task on some site is unreliable with those, you can have the coding agent on your own machine add a few dedicated actions. No ready-made actions are shipped here, only the method and a prompt to adapt.
 
-1. **先有需求清单。** 让远端助手列出它实际用到过的能力，只做清单上的。
-2. **固定动作，不收脚本。** 远端只能传参数；逻辑写死在本机代码里。
-3. **范围写死。** 限定单一域名、固定的读取范围和写操作种类，参数用严格的格式校验。
-4. **读写分开。** 写操作限次数、记日志、失败即停；能不开放就不开放。
-5. **改代码要你批准。** 通过 `dispatch_task` 提任务，在 Mac 上看清楚后果再同意。
-6. **尊重网站规则。** 只处理自己账号里的数据，动手前看网站条款；不要绕过验证码或访问限制。
+## Principles
 
-## 提示词模板
+1. **Start from a list of needs.** Ask the remote assistant which abilities it actually used, and build only those.
+2. **Fixed actions, no scripts.** The remote side passes parameters; the logic lives in code on your machine.
+3. **Hard-code the scope.** One domain, a fixed set of things to read and kinds of change, strictly validated parameters.
+4. **Separate reads from writes.** Cap writes, log them, stop on failure, and leave them out if you can.
+5. **Code changes need your approval.** Queue the job with `dispatch_task` and read the consequences on the Mac before agreeing.
+6. **Respect the site.** Work only with your own account's data, read the terms first, and never bypass CAPTCHAs or access limits.
 
-> 我想让远端助手在 `<网站>` 上完成 `<任务>`。请先列出通用浏览器步骤做不到或不稳的地方。
-> 只针对这些地方设计固定动作，说明每个动作读什么、改什么、参数格式、次数上限和风险。
-> 不要开放任意脚本或任意请求。等我确认设计后再实现，并用不改变账号内容的方式验证。
+## Prompt template
 
-## 改哪里
+> I want the remote assistant to do `<task>` on `<site>`. First list where the generic browser steps cannot do it or are unreliable.
+> Design fixed actions for those points only. For each, say what it reads, what it changes, its parameters, its limits and its risks.
+> Do not open up arbitrary scripts or requests. Wait for my approval of the design, then implement it and verify without changing anything in the account.
 
-`browser.py`：在 `Step` 里登记动作名和参数，在 `NEEDS` 里写必填项，在脚本的步骤分发处实现。`server.py`：在 `browser` 的说明文字里告诉远端怎么用。
+## Where to change
+
+`browser.py`: register the action and its parameters in `Step`, list required fields in `NEEDS`, and implement it where the script dispatches steps. `server.py`: describe it in the `browser` tool's text.

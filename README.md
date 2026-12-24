@@ -1,30 +1,32 @@
+English | [简体中文](README.zh-CN.md)
+
 # muse-claude-bridge
 
-让云端的 AI 助手（开发时用的是 Meta Muse）通过 MCP 给你 Mac 上的 Claude Code 派活，并用受限的方式操作本机浏览器。个人项目，仅在作者自己的 macOS 环境上用过。
+Let a cloud AI assistant (built with Meta Muse) hand work to Claude Code on your Mac over MCP, and use your local browser in a restricted way. A personal project, only used on the author's own macOS setup.
 
-## 两个部分
+## Two parts
 
-两部分跑在同一个服务里，第二部分依赖第一部分提供通道和鉴权。
+Both run in one service. The second relies on the first for its connection and authentication.
 
-### 1. 通信桥（`server.py` `core.py` `runner.py` `mailer.py` `bridgectl.py` `listener/`）
+### 1. The bridge (`server.py` `core.py` `runner.py` `mailer.py` `bridgectl.py` `listener/`)
 
-- `dispatch_task` 派任务；改动类任务要在 Mac 上批准，只读任务可配置为自动执行（仅能读项目文件夹）
-- 结果和留言进收件箱（`inbox_list` / `inbox_read` / `inbox_ack`）
-- 可选：有新消息时发一封只当“铃声”的邮件（需要 `agently-cli`）
-- `listener/`：常驻的 Claude Code 会话，有待批任务时弹窗问你
-- 服务只监听 127.0.0.1，每个请求都要密钥（只保存哈希）
+- `dispatch_task` queues a task. Tasks that change things wait for your approval on the Mac. Read-only tasks can be set to run by themselves (they can only read the project folder)
+- Results and messages land in an inbox (`inbox_list` / `inbox_read` / `inbox_ack`)
+- Optional: a short email that only acts as a doorbell when something new arrives (needs `agently-cli`)
+- `listener/`: a standing Claude Code session that asks you when a task is waiting
+- The service listens on 127.0.0.1 only, and every request needs a key (only its hash is stored)
 
-### 2. 受限浏览器（`browser.py` `ego.py`）
+### 2. The restricted browser (`browser.py` `ego.py`)
 
-- 建在 [ego lite](https://github.com/CitroLabs/ego-lite) 的 `ego-browser` 之上，需另行安装；本仓库不含它的代码
-- 远端只能发固定步骤，不能发脚本；不提供文件、上传、页面脚本、剪贴板和内网地址
-- 通用步骤不够用时，可以为某个网站（例如作者用它访问小红书）加自己的受限动作，做法见 [docs/site-actions.md](docs/site-actions.md)；本仓库不附带任何网站专用代码
-- 默认关闭，在配置里设 `"browser": true` 开启
+- Built on `ego-browser` from [ego lite](https://github.com/CitroLabs/ego-lite), which you install yourself. None of its code is in this repository
+- The remote side sends fixed steps, never scripts. No files, uploads, page scripts, clipboard or local-network addresses
+- When the generic steps are not enough, you can add your own restricted actions for one site (the author uses this to access Xiaohongshu). See [docs/site-actions.md](docs/site-actions.md). No site-specific code is included
+- Off by default. Set `"browser": true` to turn it on
 
-## 安装
+## Install
 
-1. `./install.sh`（复制到 `~/.local/share/muse-bridge/`，建虚拟环境，装 LaunchAgent）
-2. 编辑 `~/.local/share/muse-bridge/state/config.json`：
+1. `./install.sh` (copies to `~/.local/share/muse-bridge/`, creates a virtual environment, installs a LaunchAgent)
+2. Edit `~/.local/share/muse-bridge/state/config.json`:
 
 ```json
 {
@@ -37,21 +39,23 @@
 }
 ```
 
-3. 建 `board` 指向的文件，里面要有两个标题：`## Muse → Claude Code` 和 `## Claude Code → Muse`
-4. `~/.local/share/muse-bridge/bridgectl new-key`，把密钥填进远端助手的安全字段
-5. 用自己的 HTTPS 隧道把 8765 端口提供给远端助手
-6. 在 `~/.local/share/muse-bridge/listener/` 开一个 Claude Code 会话做监听
+3. Create the file that `board` points to, with two headings: `## Muse → Claude Code` and `## Claude Code → Muse`
+4. Run `~/.local/share/muse-bridge/bridgectl new-key` and paste the key into the remote assistant's secure field
+5. Expose port 8765 to the remote assistant through your own HTTPS tunnel
+6. Open a Claude Code session in `~/.local/share/muse-bridge/listener/` to listen for tasks
 
-改完配置后重启：`launchctl kickstart -k gui/$(id -u)/local.muse-bridge.server`
+Restart after changing the config: `launchctl kickstart -k gui/$(id -u)/local.muse-bridge.server`
 
-## 测试
+The listener instructions in `listener/CLAUDE.md` are written in Chinese. Translate them if you prefer.
 
-- `python test_bridge.py`：用临时数据测通信桥
-- `python test_browser.py`：需要已装好的 ego lite，只访问公开示例页面
+## Tests
 
-## 风险
+- `python test_bridge.py`: tests the bridge with throwaway data
+- `python test_browser.py`: needs ego lite installed; visits public example pages only
 
-- 开启浏览器后，远端助手能在 ego 里已登录的网站上读取、点击和填写；“先问用户”只写在工具说明里，程序不强制
-- 内网拦截只检查页面地址，不拦页面自己发出的子请求
-- 网站专用动作通常会随改版失效，自动操作可能触发风控；是否符合网站条款请自行判断
-- 相关标准和同类项目：[A2A](https://github.com/a2aproject/A2A)、[muse-mcp-bridge](https://github.com/alan8983/muse-mcp-bridge)
+## Risks
+
+- With the browser on, the remote assistant can read, click and type on any site that is signed in inside ego. "Ask the user first" is only written in the tool description; the code does not enforce it
+- The local-network block checks page addresses, not the requests a page makes itself
+- Site-specific actions tend to break when a site changes, and automation may trigger its abuse controls. Check the site's terms yourself
+- Related standard and projects: [A2A](https://github.com/a2aproject/A2A), [muse-mcp-bridge](https://github.com/alan8983/muse-mcp-bridge)
