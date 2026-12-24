@@ -46,8 +46,6 @@ Both run in one service. The second relies on the first for its connection and a
 
 Restart after changing the config: `launchctl kickstart -k gui/$(id -u)/local.muse-bridge.server`
 
-The listener instructions in `listener/CLAUDE.md` are written in Chinese. Translate them if you prefer.
-
 ## Before you use it with Muse
 
 Read [what Muse can and cannot do](docs/muse-limits.md), then forward the [first authorization](docs/first-authorization.md) to Muse yourself.
