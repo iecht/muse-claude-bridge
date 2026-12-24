@@ -1,6 +1,6 @@
 """Email Muse when a task ends or a message is left for it, so it does not have to poll the inbox.
 
-The email is only a signal: the kind of message, its ids and, for a task, the title Muse gave it and a fixed one-line outcome. Reports and requests stay in the inbox, because they may
+The email is only a signal: the kind of message, its ids, its title and, for a task, a fixed one-line outcome. Reports and requests stay in the inbox, because they may
 quote the user's files, the mail goes through a third party (QQ Agent Mail), and Muse must not act on email text."""
 import os, subprocess, threading
 from datetime import datetime, timedelta
@@ -26,16 +26,17 @@ OUTCOMES = {"done": ("完成", "任务已执行完，详情在收件箱。"), "f
 
 
 def compose(item):
-    """A bare signal: what happened, the task title and the ids. Muse's safety check blocks mail that tells it to do
-    things, so the text only states facts, and the title of a message Claude wrote stays in the inbox (it may be a request)."""
+    """A bare signal: what happened, the title and the ids. Muse's safety check blocks mail that tells it to do
+    things, so the text only states facts: a message title names its topic and asks for nothing."""
     if item["task_id"]:
         outcome, _, title = " ".join(item["title"].split()).partition("] ")
         kind, summary = OUTCOMES.get(outcome.lstrip("["), ("已结束", "任务已结束，详情在收件箱。"))
         subject = f"[MUSE-BRIDGE] {kind}：{title[:80]} {item['task_id']}"
         lines = [f"任务编号: {item['task_id']}", f"任务标题: {title}", f"结果: {summary}"]
     else:
-        kind, lines = "新消息", ["结果: 收件箱里有一条新消息。"]
-        subject = f"[MUSE-BRIDGE] {kind} {item['id']}"
+        kind, topic = "新消息", " ".join(item["title"].split())
+        lines = [f"消息主题: {topic}", "结果: 收件箱里有一条新消息。"]
+        subject = f"[MUSE-BRIDGE] {kind}：{topic[:80]} {item['id']}"
     return subject, "\n".join([f"类型: {kind}", f"收件箱编号: {item['id']}", *lines]) + "\n"
 
 

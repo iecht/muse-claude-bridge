@@ -142,7 +142,7 @@ sent = (tmp / "mails").read_text()
 assert "[MUSE-BRIDGE] 完成：Mail me 0101-000000-aaaaaa" in sent and "任务标题: Mail me" in sent and "结果: 任务已执行完" in sent and "muse@example.com" in sent and mailed()["id"] in sent
 assert "PRIVATE REPORT" not in sent and sent.count("+send") == 1
 r = subprocess.run([*[sys.executable, str(Path(__file__).with_name("bridgectl.py"))], "send", "Hello Muse", "SECRET BODY"], check=True, capture_output=True, text=True)
-assert mailer.step(quiet) and r.stdout.strip() in (tmp / "mails").read_text() and not any(w in (tmp / "mails").read_text() for w in ("SECRET BODY", "Hello Muse"))
+assert mailer.step(quiet) and r.stdout.strip() in (tmp / "mails").read_text() and not any(w in (tmp / "mails").read_text() for w in ("SECRET BODY",)) and "新消息：Hello Muse" in (tmp / "mails").read_text()
 core.ack(core.post("read already", "x", mail=True)["id"])
 assert mailer.step(quiet) and [i["mail"]["status"] for i in core.items("inbox") if i["title"] == "read already"] == ["skipped"]
 for n in range(mailer.PER_DAY): core.post(f"n{n}", "x", mail=True)

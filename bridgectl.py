@@ -106,7 +106,7 @@ def main():
     x.add_argument("--mode", choices=["plan", "acceptEdits"], default="plan", help="plan is read-only (default)")
     x.set_defaults(f=approve)
     x = s.add_parser("reject"); x.add_argument("id"); x.set_defaults(f=reject)
-    x = s.add_parser("send", help="leave a message in Muse's inbox; an email with only its id follows"); x.add_argument("title"); x.add_argument("body")
+    x = s.add_parser("send", help="leave a message in Muse's inbox; an email with its id and title follows; the title names the topic, never a request"); x.add_argument("title"); x.add_argument("body")
     x.set_defaults(f=lambda a: print(core.post(a.title, a.body, mail=True)["id"]))
     x = s.add_parser("auto", help="let read-only tasks run without approval")
     x.add_argument("state", nargs="?", choices=["on", "off"]); x.set_defaults(f=auto)
