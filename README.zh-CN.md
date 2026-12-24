@@ -21,6 +21,7 @@
 - 建在 [ego lite](https://github.com/CitroLabs/ego-lite) 的 `ego-browser` 之上，需另行安装；本仓库不含它的代码
 - 远端只能发固定步骤，不能发脚本；不提供文件、上传、页面脚本、剪贴板和内网地址
 - 通用步骤不够用时，可以为某个网站（例如作者用它访问小红书）加自己的受限动作，做法见 [docs/site-actions.zh-CN.md](docs/site-actions.zh-CN.md)；本仓库不附带任何网站专用代码
+- 没验证过的写操作先交给 Claude Code，不要直接用通用步骤试。见 [Muse 能做什么、不能做什么](docs/muse-limits.zh-CN.md)
 - 默认关闭，在配置里设 `"browser": true` 开启
 
 ## 安装

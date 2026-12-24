@@ -2,7 +2,7 @@ English | [简体中文](site-actions.zh-CN.md)
 
 # Adding restricted actions for one website
 
-The generic steps can open, read, click and type. If a task on some site is unreliable with those, you can have the coding agent on your own machine add a few dedicated actions. No ready-made actions are shipped here, only the method and a prompt to adapt.
+The generic steps can open, read, click and type, but that does not mean a given write has been verified: try it on your own machine first. If a task on some site is unreliable with those, you can have the coding agent on your own machine add a few dedicated actions. No ready-made actions are shipped here, only the method and a prompt to adapt.
 
 ## Principles
 

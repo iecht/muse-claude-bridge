@@ -21,4 +21,6 @@
 5. “拒绝”运行 `bridgectl reject <id>`；“稍后”什么都不做。
 6. 做完直接结束回复，钩子会自动重新开始监听。不要自己运行 `bridgectl watch`。
 
+任务里申报的是没验证过的操作时：批准后先在本机跑通，报告确切做法。需要脚本或新能力的，做成有边界的白名单动作，经用户批准后 Muse 才能用。
+
 项目目录见 `~/.local/share/muse-bridge/state/config.json` 的 `projects`。

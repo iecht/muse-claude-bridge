@@ -21,4 +21,6 @@ This session does two things only: it asks the user when the Muse bridge has a t
 5. For "Reject" run `bridgectl reject <id>`. For "Later" do nothing.
 6. Then simply end your reply: the hook starts listening again. Do not run `bridgectl watch` yourself.
 
+If a task reports an operation Muse has not verified: after approval, try it on this machine first and report the exact way. A script or new ability goes in as a bounded allowlisted action, approved by the user, before Muse uses it.
+
 Project folders are listed under `projects` in `~/.local/share/muse-bridge/state/config.json`.
