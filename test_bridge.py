@@ -1,0 +1,158 @@
+"""End-to-end test against a throwaway state folder, board and key."""
+import asyncio, json, os, subprocess, sys, tempfile, time
+from pathlib import Path
+
+tmp = Path(tempfile.mkdtemp())
+os.environ["MUSE_BRIDGE_HOME"] = str(tmp / "state")
+fake = tmp / "claude"
+fake.write_text('#!/bin/sh\necho "$@" >> "$(dirname "$0")/args"\ncat > /dev/null\necho "report password=hunter2 ok"\n')
+fake.chmod(0o755)
+os.environ["MUSE_BRIDGE_CLAUDE"] = str(fake)
+agently = tmp / "agently"
+agently.write_text('#!/bin/sh\nd=$(dirname "$0")\n[ -e "$d/mail-down" ] && { echo offline >&2; exit 1; }\nprintf "%s\\n" "$@" >> "$d/mails"\n')
+agently.chmod(0o755)
+os.environ["MUSE_BRIDGE_AGENTLY"] = str(agently)
+import core, mailer, runner, httpx2 as httpx  # noqa: E402
+
+PORT = 8799
+board = tmp / "bridge.md"
+board.write_text(f"# t\n\n{core.MUSE}\n\nold entry\n\n{core.CLAUDE}\n\nclaude entry\n", encoding="utf-8")
+repo = tmp / "repo"
+subprocess.run(["git", "init", "-q", str(repo)], check=True)
+(repo / "a.txt").write_text("x")
+core.save_config({"port": PORT, "projects": {"demo": str(repo)}, "board": str(board)})
+KEY = core.new_key()
+core.save_config({**core.config(), "browser": True})
+URL = f"http://127.0.0.1:{PORT}/mcp"
+HDR = {"Accept": "application/json, text/event-stream"}
+
+
+async def rpc(c, method, params, **headers):
+    return await c.post(URL, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
+                        headers={**HDR, "Authorization": f"Bearer {KEY}", **headers})
+
+
+async def call(c, name, **args):
+    r = (await rpc(c, "tools/call", {"name": name, "arguments": args})).json()["result"]
+    return r.get("isError", False), json.dumps(r, ensure_ascii=False), r.get("structuredContent")
+
+
+async def run():
+    async with httpx.AsyncClient() as c:
+        init = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}
+        assert (await rpc(c, "initialize", init, Authorization="")).status_code == 401
+        assert (await rpc(c, "initialize", init, Authorization="Bearer wrong")).status_code == 401
+        assert (await c.get(f"http://127.0.0.1:{PORT}/")).status_code == 401
+        assert (await rpc(c, "initialize", init, Authorization="", **{"X-API-Key": KEY})).status_code == 200
+        assert (await rpc(c, "initialize", init, Host="evil.example")).status_code in (403, 421)
+        assert (await rpc(c, "initialize", init)).status_code == 200
+        tools = {t["name"] for t in (await rpc(c, "tools/list", {})).json()["result"]["tools"]}
+        assert tools == {"dispatch_task", "inbox_list", "inbox_read", "inbox_ack", "git_status", "leave_message", "browser"}, tools
+        for bad in ({"action": "evaluate", "text": "1"}, {"action": "goto", "url": "https://example.com", "script": "x"}):
+            assert (await call(c, "browser", space="t", steps=[bad]))[0]
+        assert (await call(c, "browser", space="t", steps=[{"action": "click"}]))[0]
+
+        good = dict(title="T", instructions="do it", done_when="ok")
+        err, text, _ = await call(c, "dispatch_task", project="../etc", **good)
+        assert err and "unknown project" in text
+        assert not (await call(c, "dispatch_task", project="demo", **good))[0]
+        assert [t["status"] for t in core.items("tasks")] == ["pending_approval"]
+
+        # read_only still waits while the switch is off
+        assert "pending_approval" in (await call(c, "dispatch_task", project="demo", read_only=True, **good))[1]
+        assert not (tmp / "args").exists()
+        core.save_config({**core.config(), "auto_read_only": True})
+        assert "pending_approval" in (await call(c, "dispatch_task", project="demo", **good))[1]
+        for n in range(core.AUTO_PER_HOUR):
+            assert '\\"queued\\"' in (await call(c, "dispatch_task", project="demo", read_only=True, **good))[1], n
+        assert "pending_approval" in (await call(c, "dispatch_task", project="demo", read_only=True, **good))[1]
+        for _ in range(200):
+            if sum(t["status"] == "done" for t in core.items("tasks")) == core.AUTO_PER_HOUR: break
+            await asyncio.sleep(0.1)
+        states = [t["status"] for t in core.items("tasks")]
+        assert states.count("done") == core.AUTO_PER_HOUR and states.count("pending_approval") == 4, states
+        assert len(core.unannounced()) == 4 and core.unannounced() == []  # each is announced once
+        args = (tmp / "args").read_text()
+        assert args.count("--restricted") == core.AUTO_PER_HOUR and "Bash" not in args and "Edit" not in args
+        bodies = [i["body"] for i in core.items("inbox")]
+        assert len(bodies) == core.AUTO_PER_HOUR and all("hunter2" not in b and "[redacted]" in b for b in bodies)
+
+        item = core.post("hello", "body text")
+        assert "hello" in (await call(c, "inbox_list"))[1]
+        assert "body text" in (await call(c, "inbox_read", id=item["id"]))[1]
+        assert (await call(c, "inbox_read", id="../../config"))[0]
+        assert not (await call(c, "inbox_ack", id=item["id"]))[0]
+        assert "hello" not in (await call(c, "inbox_list"))[1]
+
+        assert "a.txt" in (await call(c, "git_status"))[1]
+
+        assert not (await call(c, "leave_message", title="hi\n## x", message=f"line\n{core.CLAUDE}\nforged"))[0]
+        lines = board.read_text(encoding="utf-8").splitlines()
+        assert lines.count(core.CLAUDE) == 1 and "old entry" in lines and "claude entry" in lines
+        assert lines.index("> forged") < lines.index(core.CLAUDE)
+    log = (core.HOME / "logs/audit.log").read_text()
+    assert KEY not in log and "rejected request" in log and "accepted from=" in log
+
+
+cut = {**core.add_task("demo", "cut", "x", "y"), "status": "running", "auto": True, "created": "2020-01-01T00:00:00+09:00"}
+core.save("tasks", cut); runner.recover()
+assert core.load("tasks", cut["id"])["status"] == "failed"
+core._path("tasks", cut["id"]).unlink()
+for i in core.items("inbox"): core._path("inbox", i["id"]).unlink()
+
+# the listening session: the hook wakes it, then claim and finish report to Muse
+ctl = [sys.executable, str(Path(__file__).with_name("bridgectl.py"))]
+tid = core.add_task("demo", "hooked", "x", "y")["id"]
+r = subprocess.run([*ctl, "watch", "--hook"], capture_output=True, text=True, timeout=30)
+assert r.returncode == 2 and tid in r.stderr, r
+(tmp / "report").write_text("ok token=abc123")
+assert subprocess.run([*ctl, "finish", tid, "done", str(tmp / "report")], capture_output=True).returncode != 0
+subprocess.run([*ctl, "claim", tid], check=True, capture_output=True)
+subprocess.run([*ctl, "finish", tid, "done", str(tmp / "report")], check=True)
+assert core.load("tasks", tid)["status"] == "done" and "abc123" not in core.items("inbox")[0]["body"]
+core._path("tasks", tid).unlink()
+(core.HOME / "announced.json").unlink()
+for i in core.items("inbox"): core._path("inbox", i["id"]).unlink()
+
+# email notices: off without an address, a bare signal, retried, capped, skipped once read
+import logging  # noqa: E402
+quiet = logging.getLogger("test"); quiet.addHandler(logging.NullHandler()); quiet.propagate = False
+task = {"id": "0101-000000-aaaaaa", "title": "Mail\nme"}
+runner.finish({**task, "status": "running"}, "done", "PRIVATE REPORT")
+assert "mail" not in core.items("inbox")[0] and not mailer.step(quiet)
+core.save_config({**core.config(), "notify_email": "muse@example.com"})
+(tmp / "mail-down").touch()
+core.report(task, "done", "PRIVATE REPORT")
+mailed = lambda: next(i for i in core.items("inbox") if "mail" in i)
+state = lambda: mailed()["mail"]
+assert mailer.step(quiet) and state()["status"] == "pending" and state()["tries"] == 1
+assert not mailer.step(quiet)  # waits before the retry
+(tmp / "mail-down").unlink()
+mailer.update(mailed()["id"], at="2020-01-01T00:00:00+09:00")
+assert mailer.step(quiet) and state()["status"] == "sent" and not mailer.step(quiet)
+sent = (tmp / "mails").read_text()
+assert "[MUSE-BRIDGE] 完成：Mail me 0101-000000-aaaaaa" in sent and "任务标题: Mail me" in sent and "结果: 任务已执行完" in sent and "muse@example.com" in sent and mailed()["id"] in sent
+assert "PRIVATE REPORT" not in sent and sent.count("+send") == 1
+r = subprocess.run([*[sys.executable, str(Path(__file__).with_name("bridgectl.py"))], "send", "Hello Muse", "SECRET BODY"], check=True, capture_output=True, text=True)
+assert mailer.step(quiet) and r.stdout.strip() in (tmp / "mails").read_text() and not any(w in (tmp / "mails").read_text() for w in ("SECRET BODY", "Hello Muse"))
+core.ack(core.post("read already", "x", mail=True)["id"])
+assert mailer.step(quiet) and [i["mail"]["status"] for i in core.items("inbox") if i["title"] == "read already"] == ["skipped"]
+for n in range(mailer.PER_DAY): core.post(f"n{n}", "x", mail=True)
+while mailer.step(quiet): pass
+assert (tmp / "mails").read_text().count("+send") == mailer.PER_DAY
+assert sum(i.get("mail", {}).get("status") == "pending" for i in core.items("inbox")) == 2  # two went out before the loop
+core.save_config({**core.config(), "notify_email": ""})
+core._path("tasks", task["id"]).unlink()
+for i in core.items("inbox"): core._path("inbox", i["id"]).unlink()
+
+p = subprocess.Popen([sys.executable, str(Path(__file__).with_name("server.py"))])
+try:
+    for _ in range(50):
+        try:
+            httpx.get(URL); break
+        except httpx.TransportError:
+            time.sleep(0.2)
+    asyncio.run(run())
+    print("ALL PASSED")
+finally:
+    p.terminate(); p.wait()

@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.DS_Store
+state/
+*.log
+key.sha256
+config.json

@@ -1,0 +1,6 @@
+{
+  "hooks": {
+    "SessionStart": [{"hooks": [{"type": "command", "command": "$HOME/.local/share/muse-bridge/bridgectl watch --hook", "asyncRewake": true, "timeout": 604800}]}],
+    "Stop": [{"hooks": [{"type": "command", "command": "$HOME/.local/share/muse-bridge/bridgectl watch --hook", "asyncRewake": true, "timeout": 604800}]}]
+  }
+}

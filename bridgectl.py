@@ -1,0 +1,120 @@
+"""Local control for the bridge. Run on the Mac; nothing here is reachable by Muse."""
+import argparse, fcntl, os, subprocess, sys, time
+
+import core
+import runner
+
+
+def show(t):
+    print(f"{t['id']}  {t['status']}  {t['project']}\n  {t['title']}\n  {t['instructions']}\n  Done when: {t['done_when']}\n")
+
+
+def approve(a):
+    show(core.load("tasks", a.id))
+    if input(f"Run this with mode '{a.mode}'? Type yes: ").strip() != "yes":
+        return print("Not run; still pending.")
+    task = core.claim_task(a.id, "running")
+    prompt = (f"The user approved this task, which was written by Muse.\nTitle: {task['title']}\n"
+              f"{task['instructions']}\nDone when: {task['done_when']}\nEnd with a short report. Include no secrets.")
+    outcome, text = "failed", "Interrupted."
+    # --strict-mcp-config keeps Muse's tasks away from the user's connectors (Gmail, Drive, ...).
+    try:
+        r = subprocess.run([core.find_claude(), "-p", "--strict-mcp-config", "--permission-mode", a.mode], input=prompt, text=True,
+                           capture_output=True, cwd=core.config()["projects"][task["project"]], timeout=3600)
+        outcome = "done" if r.returncode == 0 else "failed"
+        text = r.stdout.strip() or r.stderr.strip() or "No output."
+    except subprocess.TimeoutExpired:
+        text = "Timed out after one hour."
+    finally:
+        with core.locked():
+            core.save("tasks", {**task, "status": outcome})
+    print(text)
+    if input("\nSend this report to Muse? Type yes: ").strip() != "yes":
+        text = "Finished. The user kept the report on the Mac."
+    core.report(task, outcome, text)
+
+
+def reject(a):
+    waiting = core.load("tasks", a.id)["status"]
+    waiting = waiting if waiting == "queued" else "pending_approval"
+    core.report(core.claim_task(a.id, "rejected", only=waiting), "rejected", "The user rejected this task.")
+
+
+def auto(a):
+    if a.state:
+        core.save_config({**core.config(), "auto_read_only": a.state == "on"})
+    print("Read-only tasks run by themselves:", "on" if core.config()["auto_read_only"] else "off")
+
+
+def watch(a):
+    """Wait for new tasks that need approval, print one line each, then exit.
+
+    The Claude session runs this in the background and is woken when it exits. Titles are left out: Muse wrote them.
+    With --hook it is an asyncRewake hook: exit code 2 wakes the session, and only one copy waits at a time."""
+    out = sys.stdout
+    if a.hook:
+        out = sys.stderr
+        core.ensure_dirs()
+        lock = open(core.HOME / "listener.lock", "w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+    parent = os.getppid()
+    while os.getppid() == parent:  # an orphan would use up announcements that nobody hears
+        fresh = core.unannounced()
+        for t in fresh:
+            print(f"Muse task waiting for approval: {t['id']} in {t['project']}", file=out, flush=True)
+        if fresh:
+            if a.hook:
+                sys.exit(2)
+            return
+        time.sleep(3)
+
+
+def claim(a):
+    """Mark a task the user approved in the listening session as running."""
+    show(core.claim_task(a.id, "running"))
+
+
+def finish(a):
+    task = core.load("tasks", a.id)
+    if task["status"] != "running":
+        sys.exit(f"task is {task['status']}, not running")
+    with open(a.report, encoding="utf-8", errors="replace") as f:
+        runner.finish(task, a.outcome, runner.redact(f.read().strip()) or "No output.")
+
+
+def new_key(a):
+    subprocess.run(["/usr/bin/pbcopy"], input=core.new_key(), text=True, check=True)
+    print("New key copied to the clipboard. The old key no longer works. Paste it only into Muse's secure field.")
+
+
+def main():
+    p = argparse.ArgumentParser(prog="bridgectl")
+    s = p.add_subparsers(required=True)
+    s.add_parser("tasks", help="list tasks").set_defaults(f=lambda a: [show(t) for t in core.items("tasks")])
+    x = s.add_parser("approve", help="review and run a task")
+    x.add_argument("id")
+    x.add_argument("--mode", choices=["plan", "acceptEdits"], default="plan", help="plan is read-only (default)")
+    x.set_defaults(f=approve)
+    x = s.add_parser("reject"); x.add_argument("id"); x.set_defaults(f=reject)
+    x = s.add_parser("send", help="leave a message in Muse's inbox; an email with only its id follows"); x.add_argument("title"); x.add_argument("body")
+    x.set_defaults(f=lambda a: print(core.post(a.title, a.body, mail=True)["id"]))
+    x = s.add_parser("auto", help="let read-only tasks run without approval")
+    x.add_argument("state", nargs="?", choices=["on", "off"]); x.set_defaults(f=auto)
+    x = s.add_parser("watch", help="wait for new tasks that need approval, then exit")
+    x.add_argument("--hook", action="store_true", help="run as an asyncRewake hook"); x.set_defaults(f=watch)
+    x = s.add_parser("claim", help="mark an approved task as running"); x.add_argument("id"); x.set_defaults(f=claim)
+    x = s.add_parser("finish", help="send the result of a claimed task to Muse")
+    x.add_argument("id"); x.add_argument("outcome", choices=["done", "failed"]); x.add_argument("report"); x.set_defaults(f=finish)
+    s.add_parser("new-key", help="create a key and copy it").set_defaults(f=new_key)
+    a = p.parse_args()
+    try:
+        a.f(a)
+    except core.BridgeError as e:
+        sys.exit(str(e))
+
+
+if __name__ == "__main__":
+    main()
