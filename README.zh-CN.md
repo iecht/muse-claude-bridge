@@ -46,6 +46,10 @@
 
 改完配置后重启：`launchctl kickstart -k gui/$(id -u)/local.muse-bridge.server`
 
+## 和 Muse 配合使用之前
+
+先读 [Muse 能做什么、不能做什么](docs/muse-limits.zh-CN.md)，再由你本人把[首次授权](docs/first-authorization.zh-CN.md)转发给 Muse。
+
 ## 测试
 
 - `python test_bridge.py`：用临时数据测通信桥

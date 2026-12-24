@@ -48,6 +48,10 @@ Restart after changing the config: `launchctl kickstart -k gui/$(id -u)/local.mu
 
 The listener instructions in `listener/CLAUDE.md` are written in Chinese. Translate them if you prefer.
 
+## Before you use it with Muse
+
+Read [what Muse can and cannot do](docs/muse-limits.md), then forward the [first authorization](docs/first-authorization.md) to Muse yourself.
+
 ## Tests
 
 - `python test_bridge.py`: tests the bridge with throwaway data
