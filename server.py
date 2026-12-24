@@ -81,7 +81,7 @@ def git_status() -> list[dict]:
 @mcp.tool()
 def leave_message(title: Title, message: Body) -> dict:
     """Append a message to the Muse -> Claude Code section of bridge.md."""
-    core.board_append(core.MUSE, title, message)
+    core.leave(title, message)
     audit.info("leave_message")
     return {"ok": True}
 

@@ -47,7 +47,7 @@ def auto(a):
 
 
 def watch(a):
-    """Wait for new tasks that need approval, print one line each, then exit.
+    """Wait for new tasks that need approval or messages from Muse, print one line each, then exit.
 
     The Claude session runs this in the background and is woken when it exits. Titles are left out: Muse wrote them.
     With --hook it is an asyncRewake hook: exit code 2 wakes the session, and only one copy waits at a time."""
@@ -64,12 +64,19 @@ def watch(a):
     while os.getppid() == parent:  # an orphan would use up announcements that nobody hears
         fresh = core.unannounced()
         for t in fresh:
-            print(f"Muse task waiting for approval: {t['id']} in {t['project']}", file=out, flush=True)
+            line = f"Muse task waiting for approval: {t['id']} in {t['project']}" if "project" in t else f"Muse left a message: {t['id']}"
+            print(line, file=out, flush=True)
         if fresh:
             if a.hook:
                 sys.exit(2)
             return
         time.sleep(3)
+
+
+def messages(a):
+    """Show Muse's messages: one by id, or the latest five."""
+    for m in [core.load("messages", a.id)] if a.id else core.items("messages")[-5:]:
+        print(f"{m['id']}  {m['created']}\n  {m['title']}\n  {m['body']}\n")
 
 
 def claim(a):
@@ -103,8 +110,9 @@ def main():
     x.set_defaults(f=lambda a: print(core.post(a.title, a.body, mail=True)["id"]))
     x = s.add_parser("auto", help="let read-only tasks run without approval")
     x.add_argument("state", nargs="?", choices=["on", "off"]); x.set_defaults(f=auto)
-    x = s.add_parser("watch", help="wait for new tasks that need approval, then exit")
+    x = s.add_parser("watch", help="wait for new tasks or messages, then exit")
     x.add_argument("--hook", action="store_true", help="run as an asyncRewake hook"); x.set_defaults(f=watch)
+    x = s.add_parser("messages", help="show messages Muse left"); x.add_argument("id", nargs="?"); x.set_defaults(f=messages)
     x = s.add_parser("claim", help="mark an approved task as running"); x.add_argument("id"); x.set_defaults(f=claim)
     x = s.add_parser("finish", help="send the result of a claimed task to Muse")
     x.add_argument("id"); x.add_argument("outcome", choices=["done", "failed"]); x.add_argument("report"); x.set_defaults(f=finish)

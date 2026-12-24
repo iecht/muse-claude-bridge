@@ -31,7 +31,7 @@ def now():
 
 
 def ensure_dirs():
-    for d in (HOME, HOME / "tasks", HOME / "inbox", HOME / "logs"):
+    for d in (HOME, HOME / "tasks", HOME / "inbox", HOME / "messages", HOME / "logs"):
         d.mkdir(parents=True, exist_ok=True)
         d.chmod(0o700)
 
@@ -157,12 +157,20 @@ def report(task, outcome, body):
     board_append(CLAUDE, f"[{outcome}] {task['title']}", f"Task {task['id']}. Full result is in the inbox.")
 
 
+def leave(title, body):
+    """A message from Muse: note it on the board and keep a copy, so that the listening session is woken."""
+    board_append(MUSE, title, body)
+    with locked():
+        save("messages", {"id": new_id(), "created": now().isoformat(timespec="seconds"), "title": title, "body": body})
+
+
 def unannounced():
-    """Return tasks waiting for approval that the Claude session has not been told about, once each."""
+    """Return pending tasks and Muse's messages that the Claude session has not been told about, once each."""
     with locked():
         path = HOME / "announced.json"
         known = set(json.loads(path.read_text())) if path.exists() else set()
-        fresh = [t for t in items("tasks") if t["status"] == "pending_approval" and t["id"] not in known]
+        waiting = [t for t in items("tasks") if t["status"] == "pending_approval"] + items("messages")
+        fresh = [t for t in waiting if t["id"] not in known]
         if fresh:
             write_private(path, json.dumps(sorted(known | {t["id"] for t in fresh})))
     return fresh

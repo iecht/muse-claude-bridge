@@ -13,7 +13,7 @@
 - `dispatch_task` 派任务；改动类任务要在 Mac 上批准，只读任务可配置为自动执行（仅能读项目文件夹）
 - 结果和留言进收件箱（`inbox_list` / `inbox_read` / `inbox_ack`）
 - 可选：有新消息时发一封只当“铃声”的邮件（需要 `agently-cli`）
-- `listener/`：常驻的 Claude Code 会话，有待批任务时弹窗问你
+- `listener/`：常驻的 Claude Code 会话，有待批任务时弹窗问你，对方留言时告诉你
 - 服务只监听 127.0.0.1，每个请求都要密钥（只保存哈希）
 
 ### 2. 受限浏览器（`browser.py` `ego.py`）

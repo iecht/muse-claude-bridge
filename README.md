@@ -13,7 +13,7 @@ Both run in one service. The second relies on the first for its connection and a
 - `dispatch_task` queues a task. Tasks that change things wait for your approval on the Mac. Read-only tasks can be set to run by themselves (they can only read the project folder)
 - Results and messages land in an inbox (`inbox_list` / `inbox_read` / `inbox_ack`)
 - Optional: a short email that only acts as a doorbell when something new arrives (needs `agently-cli`)
-- `listener/`: a standing Claude Code session that asks you when a task is waiting
+- `listener/`: a standing Claude Code session that asks you when a task is waiting and tells you when the remote assistant leaves a message
 - The service listens on 127.0.0.1 only, and every request needs a key (only its hash is stored)
 
 ### 2. The restricted browser (`browser.py` `ego.py`)

@@ -114,6 +114,14 @@ core._path("tasks", tid).unlink()
 (core.HOME / "announced.json").unlink()
 for i in core.items("inbox"): core._path("inbox", i["id"]).unlink()
 
+# a message from Muse wakes the hook once and can be read back
+core.leave("hello", "posted")
+mid = core.items("messages")[-1]["id"]
+r = subprocess.run([*ctl, "watch", "--hook"], capture_output=True, text=True, timeout=30)
+assert r.returncode == 2 and f"Muse left a message: {mid}" in r.stderr, r
+assert "posted" in subprocess.run([*ctl, "messages", mid], capture_output=True, text=True).stdout
+assert not core.unannounced()
+
 # email notices: off without an address, a bare signal, retried, capped, skipped once read
 import logging  # noqa: E402
 quiet = logging.getLogger("test"); quiet.addHandler(logging.NullHandler()); quiet.propagate = False
