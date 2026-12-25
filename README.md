@@ -21,6 +21,7 @@ Both run in one service. The second relies on the first for its connection and a
 - Built on `ego-browser` from [ego lite](https://github.com/CitroLabs/ego-lite), which you install yourself. None of its code is in this repository
 - The remote side sends fixed steps, never scripts. No files, uploads, page scripts, clipboard or local-network addresses
 - When the generic steps are not enough, you can add your own restricted actions for one site (the author uses this to access Xiaohongshu). See [docs/site-actions.md](docs/site-actions.md). No site-specific code is included
+- Compared with a browser plugin driving the page directly, reading through fixed actions has been more exact. See [one measured example](docs/bridge-vs-plugin.md)
 - A write that has not been verified goes to Claude Code first, not straight to the generic steps. See [what Muse can and cannot do](docs/muse-limits.md)
 - Off by default. Set `"browser": true` to turn it on
 
