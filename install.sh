@@ -16,6 +16,7 @@ chmod 700 $ROOT/bridgectl
 mkdir -p $ROOT/listener/.claude
 cp $SRC/listener/CLAUDE.md $ROOT/listener/
 cp $SRC/listener/settings.json $ROOT/listener/.claude/
+# MaterializeDatalessFiles: without it, reading a project file that iCloud has offloaded fails with EDEADLK.
 cat > $PLIST <<X
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -25,6 +26,7 @@ cat > $PLIST <<X
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><true/>
 <key>ThrottleInterval</key><integer>10</integer>
+<key>MaterializeDatalessFiles</key><true/>
 <key>StandardOutPath</key><string>/dev/null</string>
 <key>StandardErrorPath</key><string>$ROOT/state/logs/server.err.log</string>
 </dict></plist>

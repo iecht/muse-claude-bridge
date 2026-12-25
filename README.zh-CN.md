@@ -47,6 +47,8 @@
 
 改完配置后重启：`launchctl kickstart -k gui/$(id -u)/local.muse-bridge.server`
 
+如果项目放在 iCloud 云盘，macOS 可能把部分文件只留在云端。后台服务默认不会下载它们，读取时会报 `EDEADLK`（“Resource deadlock avoided”）。`install.sh` 已设置 `MaterializeDatalessFiles`，允许自动下载。装过旧版的，重新运行一次 `./install.sh` 即可。第一次读取大量云端文件时会比较慢，也会占用本机空间。
+
 ## 和 Muse 配合使用之前
 
 先读 [Muse 能做什么、不能做什么](docs/muse-limits.zh-CN.md)，再由你本人把[首次授权](docs/first-authorization.zh-CN.md)转发给 Muse。

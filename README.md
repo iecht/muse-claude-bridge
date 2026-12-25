@@ -47,6 +47,8 @@ Both run in one service. The second relies on the first for its connection and a
 
 Restart after changing the config: `launchctl kickstart -k gui/$(id -u)/local.muse-bridge.server`
 
+If your projects are in iCloud Drive, macOS may keep some files only in the cloud. Background services do not download them by default, and reading one fails with `EDEADLK` ("Resource deadlock avoided"). `install.sh` sets `MaterializeDatalessFiles` to allow the download. If you installed an earlier version, run `./install.sh` again. The first read of many offloaded files can be slow and uses local disk space.
+
 ## Before you use it with Muse
 
 Read [what Muse can and cannot do](docs/muse-limits.md), then forward the [first authorization](docs/first-authorization.md) to Muse yourself.
