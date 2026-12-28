@@ -11,7 +11,9 @@ Both run in one service. The second relies on the first for its connection and a
 ### 1. The bridge (`server.py` `core.py` `runner.py` `mailer.py` `bridgectl.py` `listener/`)
 
 - `dispatch_task` queues a task. Tasks that change things wait for your approval on the Mac. Read-only tasks can be set to run by themselves (they can only read the project folder)
+- `task_status` shows how far a task is, read-only
 - Results and messages land in an inbox (`inbox_list` / `inbox_read` / `inbox_ack`)
+- Reports always have the same five sections: Summary, Changed, Verified, Not done, Needed from the user. A report over 20,000 characters says that it was cut and where; `bridgectl result <id>` shows the whole one on the Mac
 - Optional: a short email that only acts as a doorbell when something new arrives (needs `agently-cli`)
 - `listener/`: a standing Claude Code session that asks you when a task is waiting and tells you when the remote assistant leaves a message
 - The service listens on 127.0.0.1 only, and every request needs a key (only its hash is stored)

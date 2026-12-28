@@ -10,6 +10,7 @@ HOME = Path(os.environ.get("MUSE_BRIDGE_HOME", Path.home() / ".local/share/muse-
 JST = timezone(timedelta(hours=9))
 ID_RE = re.compile(r"^[a-z0-9-]{6,40}$")
 MAX_PENDING = 20
+MAX_REPORT = 20000  # characters of one report that go to Muse
 AUTO_PER_HOUR = 6
 DEFAULTS = {
     "port": 8765,
@@ -31,7 +32,7 @@ def now():
 
 
 def ensure_dirs():
-    for d in (HOME, HOME / "tasks", HOME / "inbox", HOME / "messages", HOME / "logs"):
+    for d in (HOME, HOME / "tasks", HOME / "inbox", HOME / "messages", HOME / "reports", HOME / "logs"):
         d.mkdir(parents=True, exist_ok=True)
         d.chmod(0o700)
 
@@ -136,8 +137,22 @@ def claim_task(task_id, status, only="pending_approval"):
         if task["status"] != only:
             raise BridgeError(f"task is already {task['status']}")
         task["status"] = status
+        task["started" if status == "running" else "finished"] = now().isoformat(timespec="seconds")
         save("tasks", task)
     return task
+
+
+def end_task(task, outcome, **extra):
+    """Record how a running task ended."""
+    with locked():
+        save("tasks", {**task, "status": outcome, "finished": now().isoformat(timespec="seconds"), **extra})
+
+
+def progress(task, inbox):
+    """What Muse may see of a task it sent. Times are None when unknown (tasks from before they were recorded)."""
+    found = [i["id"] for i in inbox if i.get("task_id") == task["id"]]
+    return {**{k: task.get(k) for k in ("id", "title", "project", "read_only", "status", "created", "started", "finished")},
+            "result_inbox_id": found[-1] if found else None}
 
 
 def post(title, body, task_id=None, mail=False):
@@ -151,10 +166,67 @@ def post(title, body, task_id=None, mail=False):
     return item
 
 
-def report(task, outcome, body):
-    """Put a task's result in Muse's inbox and note it on the board."""
-    post(f"[{outcome}] {task['title']}", body[:20000], task["id"], mail=True)
-    board_append(CLAUDE, f"[{outcome}] {task['title']}", f"Task {task['id']}. Full result is in the inbox.")
+# --- reports: always the same sections, in the same order ---
+SECTIONS = ("Summary", "Changed", "Verified", "Not done", "Needed from the user")
+UNSTATED = "Not stated."
+HEADING = re.compile(r"^#{1,6}\s*(" + "|".join(map(re.escape, SECTIONS)) + r")\s*:?\s*$")
+REPORT_FORMAT = ("Write the report under exactly these Markdown headings, in this order, and write None where there is nothing to say:\n"
+                 + "\n".join(f"## {s}" for s in SECTIONS)
+                 + "\nUnder Verified list only what was actually checked and how; put anything skipped or unverified under Not done.")
+
+
+def sections(text):
+    """Split a report at the first use of each heading. Text before the first one belongs to the summary."""
+    out, current = {s: [] for s in SECTIONS}, SECTIONS[0]
+    left = set(SECTIONS)
+    for line in text.splitlines():
+        m = HEADING.match(line)
+        if m and m[1] in left:
+            current = m[1]
+            left.remove(current)
+        else:
+            out[current].append(line)
+    return {s: "\n".join(lines).strip() for s, lines in out.items()}
+
+
+def shared_cap(lengths, budget):
+    """The most characters each part may keep so that all fit; short parts leave their share to long ones."""
+    for n, length in enumerate(sorted(lengths)):
+        share = budget // (len(lengths) - n)
+        if length > share:
+            return share
+        budget -= length
+    return max(lengths)
+
+
+def format_report(task, outcome, text):
+    """Return the report with every section present, and whether it had to be cut to MAX_REPORT.
+    Only the longest sections are cut, so what the user has to do is not lost at the end."""
+    parts = sections(text)
+    if outcome == "rejected":
+        parts["Changed"] = parts["Changed"] or "None (the task was not run)."
+    elif task.get("auto"):  # these run with read and search tools only, see runner.command
+        parts["Changed"] = parts["Changed"] or "None (read-only task)."
+    parts = {s: body or UNSTATED for s, body in parts.items()}
+    render = lambda p: "\n\n".join(f"## {s}\n{body}" for s, body in p.items())
+    full = render(parts)
+    if len(full) <= MAX_REPORT:
+        return full, False
+    cap = shared_cap([len(b) for b in parts.values()], MAX_REPORT - 500)  # 500: headings and the notes below
+    cut = {s: b if len(b) <= cap else f"{b[:cap]}\n... [{len(b) - cap} characters cut here]" for s, b in parts.items()}
+    names = ", ".join(s for s, b in parts.items() if len(b) > cap)
+    return (f"[REPORT CUT] The full report has {len(full)} characters; the limit is {MAX_REPORT}. Sections cut: {names}. "
+            f"The whole report stays on the Mac. Send a narrower task if you need the rest.\n\n{render(cut)}"), True
+
+
+def report(task, outcome, text):
+    """Put a task's result in Muse's inbox and note it on the board. A report that had to be cut is kept whole here."""
+    body, cut = format_report(task, outcome, text)
+    if cut:
+        ensure_dirs()
+        write_private(HOME / "reports" / f"{task['id']}.md", text)
+    post(f"[{outcome}] {task['title']}", body, task["id"], mail=True)
+    board_append(CLAUDE, f"[{outcome}] {task['title']}", f"Task {task['id']}. The result is in the inbox.")
 
 
 def leave(title, body):
