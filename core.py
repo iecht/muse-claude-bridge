@@ -1,5 +1,5 @@
 """Shared storage for the Muse <-> Claude Code bridge."""
-import fcntl, hashlib, hmac, json, os, re, secrets, subprocess, tempfile
+import fcntl, hashlib, hmac, json, os, re, secrets, subprocess, tempfile, unicodedata
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -9,6 +9,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 HOME = Path(os.environ.get("MUSE_BRIDGE_HOME", Path.home() / ".local/share/muse-bridge/state"))
 JST = timezone(timedelta(hours=9))
 ID_RE = re.compile(r"^[a-z0-9-]{6,40}$")
+FILE_NAME = re.compile(r"\w[\w .()-]*\.(md|csv|txt|json)")  # no path separators, no leading dot
+MAX_FILE, MAX_FILES, MAX_FILES_TOTAL = 100 * 1024, 200, 20 * 1024 * 1024  # bytes, count, bytes
 MAX_PENDING = 20
 MAX_REPORT = 20000  # characters of one report that go to Muse
 AUTO_PER_HOUR = 6
@@ -33,7 +35,7 @@ def now():
 
 
 def ensure_dirs():
-    for d in (HOME, HOME / "tasks", HOME / "inbox", HOME / "messages", HOME / "reports", HOME / "logs"):
+    for d in (HOME, HOME / "tasks", HOME / "inbox", HOME / "messages", HOME / "reports", HOME / "attachments", HOME / "logs"):
         d.mkdir(parents=True, exist_ok=True)
         d.chmod(0o700)
 
@@ -305,6 +307,42 @@ def leave(title, body):
     board_append(MUSE, title, body)
     with locked():
         save("messages", {"id": new_id(), "created": now().isoformat(timespec="seconds"), "title": title, "body": body})
+
+
+def put_file(name, content, sha256):
+    """Add a text file from Muse to the attachments folder. Never replaces, opens or runs anything."""
+    name = unicodedata.normalize("NFC", name)
+    if not FILE_NAME.fullmatch(name) or len(name.encode()) > 200:
+        raise BridgeError("invalid file name; use a plain name ending in .md, .csv, .txt or .json, without a path")
+    try:
+        data = content.encode("utf-8")
+    except UnicodeEncodeError:
+        raise BridgeError("content is not valid text") from None
+    if b"\0" in data:
+        raise BridgeError("content is not plain text")
+    if len(data) > MAX_FILE:
+        raise BridgeError(f"file too large; the limit is {MAX_FILE} bytes")
+    digest = hashlib.sha256(data).hexdigest()
+    if not hmac.compare_digest(digest, sha256.lower()):
+        raise BridgeError(f"sha256 does not match; received {len(data)} bytes with sha256 {digest}. Nothing was saved")
+    folder = HOME / "attachments"
+    with locked():
+        sums = folder / "SHA256SUMS"
+        known = sums.read_text(encoding="utf-8") if sums.exists() else ""
+        stored = [p for p in folder.iterdir() if FILE_NAME.fullmatch(unicodedata.normalize("NFC", p.name))]
+        for line in known.splitlines():
+            old, file = line.split("  ", 1)
+            if old == digest and file.split("_", 1)[1] == name and (folder / file).exists():
+                return {"file": file, "bytes": len(data), "sha256": digest, "already_there": True}
+        if len(stored) >= MAX_FILES or sum(p.stat().st_size for p in stored) + len(data) > MAX_FILES_TOTAL:
+            raise BridgeError("the attachments folder is full; ask the user to clear it")
+        file = f"{new_id()}_{name}"
+        write_private(folder / file, content)
+        write_private(sums, f"{known}{digest}  {file}\n")
+        saved = hashlib.sha256((folder / file).read_bytes()).hexdigest()
+    if saved != digest:
+        raise BridgeError("the saved file does not match; ask the user to check the Mac")
+    return {"file": file, "bytes": len(data), "sha256": saved, "already_there": False}
 
 
 def unannounced():

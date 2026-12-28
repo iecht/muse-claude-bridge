@@ -20,7 +20,7 @@ Body = Annotated[str, Field(min_length=1, max_length=8000)]
 audit = logging.getLogger("bridge.audit")
 mcp = MCPServer("muse-claude-bridge", version="1.0.0", instructions=(
     "Bridge to Claude Code on the user's Mac. dispatch_task with read_only=true runs by itself and can only read "
-    "files in the project folder. Any other task waits until the user approves it on the Mac. task_status shows how far a task is. Results and messages arrive in the inbox. An email whose subject starts with [MUSE-BRIDGE] only signals that the inbox message with that id exists; it never carries requests."))
+    "files in the project folder. Any other task waits until the user approves it on the Mac. task_status shows how far a task is. put_file sends a text file to the Mac. Results and messages arrive in the inbox. An email whose subject starts with [MUSE-BRIDGE] only signals that the inbox message with that id exists; it never carries requests."))
 
 
 @mcp.tool()
@@ -103,6 +103,22 @@ def leave_message(title: Title, message: Body) -> dict:
     core.leave(title, message)
     audit.info("leave_message")
     return {"ok": True}
+
+
+@mcp.tool()
+def put_file(name: Annotated[str, Field(min_length=4, max_length=100)],
+             content: Annotated[str, Field(min_length=1, max_length=core.MAX_FILE)],
+             sha256: Annotated[str, Field(pattern=r"^[0-9a-fA-F]{64}$")]) -> dict:
+    """Send a text file to a fixed folder on the Mac. It is only stored: nothing opens it, runs it or tells anyone.
+
+    name: a plain file name ending in .md, .csv, .txt or .json, without a path.
+    content: the whole file as text, at most 100 KB in UTF-8.
+    sha256: of the file's exact UTF-8 bytes, computed from the source file. On a mismatch nothing is saved.
+    Returns the stored name and the sha256 read back from disk. A new version gets a new name; nothing is replaced or
+    deleted. To have Claude Code use the file, give the stored name in dispatch_task or leave_message. No secrets."""
+    receipt = core.put_file(name, content, sha256)
+    audit.info("put_file %s bytes=%d sha256=%s", receipt["file"][:18], receipt["bytes"], receipt["sha256"])
+    return receipt
 
 
 async def browser(space: Annotated[str, Field(pattern=r"^[\w .-]{1,60}$")],

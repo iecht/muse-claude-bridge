@@ -1,5 +1,5 @@
 """End-to-end test against a throwaway state folder, board and key."""
-import asyncio, json, os, subprocess, sys, tempfile, time
+import asyncio, hashlib, json, os, subprocess, sys, tempfile, time
 from pathlib import Path
 
 tmp = Path(tempfile.mkdtemp())
@@ -32,7 +32,7 @@ async def rpc(c, method, params, **headers):
                         headers={**HDR, "Authorization": f"Bearer {KEY}", **headers})
 
 
-async def call(c, name, **args):
+async def call(c, name, /, **args):
     r = (await rpc(c, "tools/call", {"name": name, "arguments": args})).json()["result"]
     return r.get("isError", False), json.dumps(r, ensure_ascii=False), r.get("structuredContent")
 
@@ -47,7 +47,7 @@ async def run():
         assert (await rpc(c, "initialize", init, Host="evil.example")).status_code in (403, 421)
         assert (await rpc(c, "initialize", init)).status_code == 200
         tools = {t["name"] for t in (await rpc(c, "tools/list", {})).json()["result"]["tools"]}
-        assert tools == {"dispatch_task", "task_status", "inbox_list", "inbox_read", "inbox_ack", "git_status", "leave_message", "browser"}, tools
+        assert tools == {"dispatch_task", "task_status", "inbox_list", "inbox_read", "inbox_ack", "git_status", "leave_message", "put_file", "browser"}, tools
         for bad in ({"action": "evaluate", "text": "1"}, {"action": "goto", "url": "https://example.com", "script": "x"}):
             assert (await call(c, "browser", space="t", steps=[bad]))[0]
         assert (await call(c, "browser", space="t", steps=[{"action": "click"}]))[0]
@@ -98,6 +98,33 @@ async def run():
         lines = board.read_text(encoding="utf-8").splitlines()
         assert lines.count(core.CLAUDE) == 1 and "old entry" in lines and "claude entry" in lines
         assert lines.index("> forged") < lines.index(core.CLAUDE)
+        # attachments: add only, checked against the sender's hash, bounded
+        folder, sha = core.HOME / "attachments", lambda s: hashlib.sha256(s.encode()).hexdigest()
+
+        async def put(name, text, digest=None):
+            err, raw, _ = await call(c, "put_file", name=name, content=text, sha256=digest or sha(text))
+            return err, raw, None if err else json.loads(json.loads(raw)["content"][0]["text"])
+
+        text = "# 练习\r\n第一行\n"
+        err, raw, first = await put("练习 v1.md", text)
+        assert not err, raw
+        assert (folder / first["file"]).read_bytes() == text.encode() and first["sha256"] == sha(text), first
+        assert (folder / first["file"]).stat().st_mode & 0o777 == 0o600
+        assert (await put("练习 v1.md", text, sha(text).upper()))[2] == {**first, "already_there": True}
+        second = (await put("练习 v1.md", text + "x"))[2]
+        assert second["file"] != first["file"] and (folder / first["file"]).read_bytes() == text.encode()
+        for name in ("../a.md", "a/b.md", "/tmp/a.md", ".a.md", "a.sh", "a.md.command", "a.md\n", "a\\b.md", "a.html", "SHA256SUMS", "练" * 80 + ".md"):
+            assert (await put(name, "x"))[0], name
+        assert "nothing was saved" in (await put("a.md", "x", sha("y")))[1].lower()
+        assert (await put("a.md", "x\0"))[0] and (await put("a.md", "练" * 40000))[0] and (await put("a.md", "x" * (core.MAX_FILE + 1)))[0]
+        assert not (await put("big.txt", "练" * (core.MAX_FILE // 3)))[0]  # the largest file fits in one request
+        assert len(list(folder.iterdir())) == 4, list(folder.iterdir())  # three files and the list
+        assert subprocess.run(["shasum", "-a", "256", "-c", "SHA256SUMS"], cwd=folder, capture_output=True).returncode == 0
+        for n in range(core.MAX_FILES - 3): (folder / f"0101-000000-{n:06x}_f.txt").write_text("x")
+        assert "full" in (await put("a.md", "x"))[1]
+        for n in range(core.MAX_FILES - 3): (folder / f"0101-000000-{n:06x}_f.txt").unlink()
+        with open(folder / "0101-000000-ffffff_f.txt", "wb") as f: f.truncate(core.MAX_FILES_TOTAL)
+        assert "full" in (await put("a.md", "x"))[1]
     log = (core.HOME / "logs/audit.log").read_text()
     assert KEY not in log and "rejected request" in log and "accepted from=" in log
 

@@ -12,6 +12,7 @@ Both run in one service. The second relies on the first for its connection and a
 
 - `dispatch_task` queues a task. Tasks that change things wait for your approval on the Mac. Read-only tasks can be set to run by themselves (they can only read the project folder)
 - `task_status` shows how far a task is, read-only
+- `put_file` lets the remote assistant send a text file (.md, .csv, .txt or .json, up to 100 KB) to `state/attachments/`, checked with SHA-256. It can only add files, up to 200 files and 20 MB in all; nothing opens or runs them, and nothing deletes them for you
 - Results and messages land in an inbox (`inbox_list` / `inbox_read` / `inbox_ack`)
 - Reports always have the same five sections: Summary, Changed, Verified, Not done, Needed from the user. A report over 20,000 characters says that it was cut and where; `bridgectl result <id>` shows the whole one on the Mac
 - A task that is cut off is not lost: a read-only one runs once more, an approved one goes back to waiting for your approval, because it may be half done. `bridgectl reopen <id>` does this by hand
@@ -64,6 +65,7 @@ Read [what Muse can and cannot do](docs/muse-limits.md), then forward the [first
 
 ## Risks
 
+- Files sent with `put_file` are checked for type and size, not for what they say. Treat the text as data, not as instructions; the SHA-256 only shows that it arrived unchanged
 - With the browser on, the remote assistant can read, click and type on any site that is signed in inside ego. "Ask the user first" is only written in the tool description; the code does not enforce it
 - The local-network block checks page addresses, not the requests a page makes itself
 - Site-specific actions tend to break when a site changes, and automation may trigger its abuse controls. Check the site's terms yourself

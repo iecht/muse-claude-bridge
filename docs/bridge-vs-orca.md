@@ -43,7 +43,7 @@ For this one job, handing work from a cloud assistant to your Mac:
 1. **Asking is the default.** A task that changes files waits for the user. Orca [fills in each agent's bypass flag][agents] for new launches, and its [default chat permission is Full access][botsec]. Orca can be switched to Manual or Ask for approval, and then a worker's permission prompt goes to a person by default.
 2. **The one who asks cannot approve.** The remote assistant has no tool for approving. In Orca, when a bot asks for approval, [whoever asked it can approve][botsec]. That suits trusted teammates, but not an assistant that sends its own tasks.
 3. **Read-only is a hard limit.** An automatic task gets only the Read, Grep and Glob tools through Claude Code's launch flags, confined to the project folder, with common secret files denied. Orca also enforces read-only in places, such as a bot's scheduled look around, but its general permission modes are passed to the agent, and Orca says [none of these settings is a guarantee][botsec].
-4. **A small surface for the remote side.** It gets a handful of tools and a list of allowed project names. There is no tool for running commands or scripts. The optional browser takes fixed steps only.
+4. **A small surface for the remote side.** It gets a handful of tools and a list of allowed project names. It can add small text files to one folder, but there is no tool for running commands or scripts. The optional browser takes fixed steps only.
 5. **No vendor relay for tasks.** Tasks and reports travel through your own tunnel. The optional signal email does go through a mail service, with the title but not the report. Orca bots can also avoid Orca Cloud, if you use only chat, schedules and Google.
 6. **Small enough to read.** The service is about a thousand lines of Python with one JSON file per task. Orca does far more, so there is far more to trust.
 
@@ -69,7 +69,7 @@ For this one job, handing work from a cloud assistant to your Mac:
 | Schedules and event triggers | Not implemented |
 | Reviewing diffs, commits and pull requests in the app | Not implemented; use your usual tools |
 | A phone app and remote servers | Not implemented |
-| Sending files | Not implemented; text only |
+| Uploading files and images | Partly: small text files, from the remote assistant to the Mac only |
 
 Most of these are left out on purpose, to keep the bridge small. The one that would help most is letting Claude Code ask the remote assistant for a missing fact during a task. It would have to be limited to facts, so that an answer never counts as the user's approval.
 
