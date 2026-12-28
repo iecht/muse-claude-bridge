@@ -66,4 +66,5 @@
 - 开启浏览器后，远端助手能在 ego 里已登录的网站上读取、点击和填写；“先问用户”只写在工具说明里，程序不强制
 - 内网拦截只检查页面地址，不拦页面自己发出的子请求
 - 网站专用动作通常会随改版失效，自动操作可能触发风控；是否符合网站条款请自行判断
+- 和 Orca 有什么不同、借鉴了什么、哪里更好或更差：[对照](docs/bridge-vs-orca.zh-CN.md)
 - 相关标准和同类项目：[A2A](https://github.com/a2aproject/A2A)、[muse-mcp-bridge](https://github.com/alan8983/muse-mcp-bridge)

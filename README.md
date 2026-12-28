@@ -66,4 +66,5 @@ Read [what Muse can and cannot do](docs/muse-limits.md), then forward the [first
 - With the browser on, the remote assistant can read, click and type on any site that is signed in inside ego. "Ask the user first" is only written in the tool description; the code does not enforce it
 - The local-network block checks page addresses, not the requests a page makes itself
 - Site-specific actions tend to break when a site changes, and automation may trigger its abuse controls. Check the site's terms yourself
+- How this bridge differs from Orca, what it took from it, and where it is better or worse: [comparison](docs/bridge-vs-orca.md)
 - Related standard and projects: [A2A](https://github.com/a2aproject/A2A), [muse-mcp-bridge](https://github.com/alan8983/muse-mcp-bridge)
