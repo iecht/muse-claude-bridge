@@ -42,6 +42,8 @@ def task_status(id: Annotated[str, Field(max_length=40)] = "") -> list[dict]:
     id: one task; leave it empty for the latest 20, newest first.
     status: pending_approval (waits for the user) | queued (read-only, runs by itself soon) | running | done | failed |
     rejected. started and finished are null until they happen, or when an old task has no record of them.
+    interrupted: how often it was cut off. A read-only task runs again by itself once; any other waits for the user's
+    approval again. Do not send it a second time.
     result_inbox_id: the report, for inbox_read; null until there is one."""
     found = [core.load("tasks", id)] if id else core.items("tasks")[::-1][:20]
     audit.info("task_status %s", found[0]["id"] if id else "latest")

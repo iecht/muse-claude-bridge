@@ -21,6 +21,10 @@ This session does two things only: it asks the user when the Muse bridge has a t
 5. For "Reject" run `bridgectl reject <id>`, with `--reason "..."` if the user gave a reason. For "Later" do nothing.
 6. Then simply end your reply: the hook starts listening again. Do not run `bridgectl watch` yourself.
 
+## When a task was cut off
+- A task shown as `Interrupted` went back to waiting because the Mac restarted or its program was gone; the earlier approval no longer counts. First look, read-only, at what is already done. Then ask as above, and say what is done and what is left. After approval do only the rest.
+- When the hook reports a task as `maybe interrupted`: if you are still working on it, carry on. If nobody is, run `bridgectl reopen <id>` and follow the point above.
+
 If a task reports an operation Muse has not verified: after approval, try it on this machine first and report the exact way. A script or new ability goes in as a bounded allowlisted action, approved by the user, before Muse uses it.
 
 Project folders are listed under `projects` in `~/.local/share/muse-bridge/state/config.json`.

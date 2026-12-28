@@ -104,6 +104,9 @@ async def run():
 
 cut = {**core.add_task("demo", "cut", "x", "y"), "status": "running", "auto": True, "created": "2020-01-01T00:00:00+09:00"}
 core.save("tasks", cut); runner.recover()
+again = core.load("tasks", cut["id"])  # a read-only task that was cut off runs once more, and fails the second time
+assert again["status"] == "queued" and again["interrupted"] == 1 and "started" not in again and not core.items("inbox")
+core.claim_task(cut["id"], "running", only="queued"); runner.recover()
 assert core.load("tasks", cut["id"])["status"] == "failed"
 core._path("tasks", cut["id"]).unlink()
 for i in core.items("inbox"): core._path("inbox", i["id"]).unlink()
@@ -159,6 +162,39 @@ assert core.load("tasks", tid)["status"] == "done" and "abc123" not in core.item
 core._path("tasks", tid).unlink()
 (core.HOME / "announced.json").unlink()
 for i in core.items("inbox"): core._path("inbox", i["id"]).unlink()
+
+# an approved task that was cut off waits for approval again and is announced again; it never restarts by itself
+ago = lambda s: (core.now() - core.timedelta(seconds=s)).isoformat(timespec="seconds")
+real_boot, core.boot_time = core.boot_time, lambda: 0.0
+def begun(seconds, **extra):
+    return core.claim_task(tid, "running", **extra) and core.save("tasks", {**core.load("tasks", tid), "started": ago(seconds)})
+tid = core.add_task("demo", "half", "x", "y")["id"]
+assert [t["id"] for t in core.unannounced()] == [tid]
+begun(100)
+assert core.check_running() == [] and core.unannounced() == [] and core.load("tasks", tid)["status"] == "running"
+core.boot_time = lambda: core.now().timestamp() - 50  # the Mac restarted after the task began
+assert core.check_running() == [tid] and core.check_running() == []
+half = core.load("tasks", tid)
+assert half["status"] == "pending_approval" and half["interrupted"] == 1 and "started" not in half
+assert [t["id"] for t in core.unannounced()] == [tid] and core.progress(half, [])["interrupted"] == 1
+core.boot_time = lambda: 0.0
+gone = subprocess.Popen(["true"]); gone.wait()
+begun(5, pid=os.getpid())
+assert core.check_running() == []                       # its program is still there
+core.save("tasks", {**core.load("tasks", tid), "pid": gone.pid})
+assert core.check_running() == [tid] and "pid" not in core.load("tasks", tid) and core.unannounced()
+begun(core.OVERDUE + 60)                                # maybe still going on: ask, do not touch it
+assert core.check_running() == [] and core.load("tasks", tid)["status"] == "running"
+r = subprocess.run([*ctl, "watch", "--hook"], capture_output=True, text=True, timeout=30)
+assert r.returncode == 2 and "maybe interrupted: " + tid in r.stderr, r
+assert core.check_running() == [] and core.unannounced() == []  # once
+r = subprocess.run([*ctl, "reopen", tid], capture_output=True, text=True, check=True)
+assert "Interrupted 3 time(s)" in r.stdout and core.load("tasks", tid)["status"] == "pending_approval"
+assert subprocess.run([*ctl, "reopen", tid], capture_output=True).returncode != 0
+assert "overdue" not in core.load("tasks", tid)
+assert core.items("inbox") == []                        # Muse gets no report for a task that is not over
+core.boot_time = real_boot
+core._path("tasks", tid).unlink(); (core.HOME / "announced.json").unlink()
 
 # a message from Muse wakes the hook once and can be read back
 core.leave("hello", "posted")

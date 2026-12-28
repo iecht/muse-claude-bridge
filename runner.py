@@ -2,12 +2,13 @@
 
 The limits are enforced by Claude Code's flags, not by the prompt: only Read, Grep and Glob
 exist, they are confined to the project folder, and files that look like secrets are denied."""
-import json, os, re, subprocess, threading
+import json, os, re, subprocess, threading, time
 from pathlib import Path
 
 import core
 
 TIMEOUT = 600
+CHECK = 60  # seconds between looks for approved tasks that were cut off
 SECRET_FILES = [".env", ".env.*", "*.pem", "*.key", "*.p8", "*.p12", "*secret*", "*credential*", "*password*", "id_rsa*", ".netrc", ".npmrc"]
 SETTINGS = {"permissions": {"deny": [f"Read(**/{p})" for p in SECRET_FILES] + ["Read(**/.git/**)"]}}
 REDACT = [
@@ -59,10 +60,15 @@ def finish(task, outcome, text):
 
 
 def recover():
-    """A task still marked as running here was cut off by a restart."""
+    """An automatic task still marked as running here was cut off by a restart. It only reads, so it is run once more;
+    a second interruption ends it, in case the task itself is the cause."""
     for task in core.items("tasks"):
         if task.get("auto") and task["status"] == "running":
-            finish(task, "failed", "Interrupted by a restart. Send it again if it is still needed.")
+            if task.get("interrupted"):
+                finish(task, "failed", "Interrupted by a restart twice. Send it again if it is still needed.")
+            else:
+                with core.locked():
+                    core.put_back(task)
 
 
 def step():
@@ -86,8 +92,13 @@ def start(log):
                 break
             except Exception:
                 log.exception("recover failed"); pause.wait(30)
+        next_check = 0.0
         while True:
             try:
+                if time.monotonic() >= next_check:
+                    next_check = time.monotonic() + CHECK
+                    for task_id in core.check_running():
+                        log.info("interrupted task waits for approval again %s", task_id)
                 busy = step()
             except Exception:
                 log.exception("auto task failed"); busy = False

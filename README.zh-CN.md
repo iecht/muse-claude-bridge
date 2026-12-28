@@ -14,6 +14,7 @@
 - `task_status` 查任务进展，只读
 - 结果和留言进收件箱（`inbox_list` / `inbox_read` / `inbox_ack`）
 - 报告固定有五节：Summary（结论）、Changed（改了什么）、Verified（验证了什么）、Not done（没做什么）、Needed from the user（需要用户做什么）。超过 20000 字时会写明已截断和截断位置，在 Mac 上用 `bridgectl result <id>` 看全文
+- 任务中断了不会丢：只读任务自动重跑一次；批准过的任务可能只做了一半，会退回等你重新批准。也可以用 `bridgectl reopen <id>` 手动退回
 - 可选：有新消息时发一封只当“铃声”的邮件（需要 `agently-cli`）
 - `listener/`：常驻的 Claude Code 会话，有待批任务时弹窗问你，对方留言时告诉你
 - 服务只监听 127.0.0.1，每个请求都要密钥（只保存哈希）

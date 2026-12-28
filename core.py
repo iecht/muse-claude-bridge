@@ -1,5 +1,5 @@
 """Shared storage for the Muse <-> Claude Code bridge."""
-import fcntl, hashlib, hmac, json, os, re, secrets, tempfile
+import fcntl, hashlib, hmac, json, os, re, secrets, subprocess, tempfile
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -12,6 +12,7 @@ ID_RE = re.compile(r"^[a-z0-9-]{6,40}$")
 MAX_PENDING = 20
 MAX_REPORT = 20000  # characters of one report that go to Muse
 AUTO_PER_HOUR = 6
+OVERDUE = 3 * 3600  # seconds an approved task may run before the session is asked whether it still does
 DEFAULTS = {
     "port": 8765,
     "public_hosts": [],       # tunnel hostnames, e.g. ["bridge.example.com"]
@@ -130,13 +131,13 @@ def add_task(project, title, instructions, done_when, read_only=False):
     return task
 
 
-def claim_task(task_id, status, only="pending_approval"):
+def claim_task(task_id, status, only="pending_approval", **extra):
     """Move a task out of its waiting state exactly once."""
     with locked():
         task = load("tasks", task_id)
         if task["status"] != only:
             raise BridgeError(f"task is already {task['status']}")
-        task["status"] = status
+        task = {**task, "status": status, **extra}
         task["started" if status == "running" else "finished"] = now().isoformat(timespec="seconds")
         save("tasks", task)
     return task
@@ -148,10 +149,80 @@ def end_task(task, outcome, **extra):
         save("tasks", {**task, "status": outcome, "finished": now().isoformat(timespec="seconds"), **extra})
 
 
+# --- interrupted tasks ---
+def boot_time():
+    """When the Mac started, in seconds since 1970; 0 if unknown."""
+    try:
+        out = subprocess.run(["/usr/sbin/sysctl", "-n", "kern.boottime"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return 0.0
+    m = re.search(r"sec = (\d+)", out)
+    return float(m[1]) if m else 0.0
+
+
+def forget(task_id):
+    """Let the listening session hear about a task once more. Call with the lock held."""
+    path = HOME / "announced.json"
+    if path.exists():
+        write_private(path, json.dumps(sorted(set(json.loads(path.read_text())) - {task_id})))
+
+
+def put_back(task):
+    """Undo a claim after an interruption. Call with the lock held."""
+    task = {k: v for k, v in task.items() if k not in ("started", "pid", "overdue")}
+    task.update(status="queued" if task.get("auto") else "pending_approval", interrupted=task.get("interrupted", 0) + 1)
+    save("tasks", task)
+    forget(task["id"])
+    return task
+
+
+def reopen(task_id):
+    """Put a running task that nobody works on any more back in line. An approved one needs the user's approval again."""
+    with locked():
+        task = load("tasks", task_id)
+        if task["status"] != "running" or task.get("auto"):
+            raise BridgeError("only an approved task that is marked as running can be reopened")
+        return put_back(task)
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def check_running():
+    """Look for approved tasks that were cut off. One is put back when the Mac restarted or its program is gone;
+    it may be half done, so it never starts again without a new approval. One that has only taken very long may still
+    be going on: it is marked, so that the listening session is asked. Return the ids that were put back."""
+    back, boot = [], boot_time()
+    with locked():
+        for task in items("tasks"):
+            if task["status"] != "running" or task.get("auto") or not task.get("started"):
+                continue
+            start = datetime.fromisoformat(task["started"]).timestamp()
+            if start < boot or ("pid" in task and not alive(task["pid"])):
+                back.append(put_back(task)["id"])
+            elif "pid" not in task and not task.get("overdue") and now().timestamp() - start > OVERDUE:
+                save("tasks", {**task, "overdue": True})
+                forget(task["id"])
+    return back
+
+
+def needs_user(task):
+    """A task that waits for approval, or one that may have been cut off."""
+    return task["status"] == "pending_approval" or bool(task["status"] == "running" and task.get("overdue"))
+
+
 def progress(task, inbox):
     """What Muse may see of a task it sent. Times are None when unknown (tasks from before they were recorded)."""
     found = [i["id"] for i in inbox if i.get("task_id") == task["id"]]
     return {**{k: task.get(k) for k in ("id", "title", "project", "read_only", "status", "created", "started", "finished")},
+            "interrupted": task.get("interrupted", 0),
             "result_inbox_id": found[-1] if found else None}
 
 
@@ -237,11 +308,11 @@ def leave(title, body):
 
 
 def unannounced():
-    """Return pending tasks and Muse's messages that the Claude session has not been told about, once each."""
+    """Return pending or possibly interrupted tasks and Muse's messages that the Claude session has not been told about, once each."""
     with locked():
         path = HOME / "announced.json"
         known = set(json.loads(path.read_text())) if path.exists() else set()
-        waiting = [t for t in items("tasks") if t["status"] == "pending_approval"] + items("messages")
+        waiting = [t for t in items("tasks") if needs_user(t)] + items("messages")
         fresh = [t for t in waiting if t["id"] not in known]
         if fresh:
             write_private(path, json.dumps(sorted(known | {t["id"] for t in fresh})))

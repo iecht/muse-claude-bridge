@@ -6,16 +6,22 @@ import runner
 
 
 def show(t):
-    print(f"{t['id']}  {t['status']}  {t['project']}\n  {t['title']}\n  {t['instructions']}\n  Done when: {t['done_when']}\n")
+    print(f"{t['id']}  {t['status']}  {t['project']}\n  {t['title']}\n  {t['instructions']}\n  Done when: {t['done_when']}")
+    if t.get("interrupted"):
+        print(f"  Interrupted {t['interrupted']} time(s): it may be half done. Check what is already there before changing anything.")
+    if t["status"] == "running" and t.get("overdue"):
+        print("  Marked as running for a long time. If nobody works on it any more, use: bridgectl reopen " + t["id"])
+    print()
 
 
 def approve(a):
     show(core.load("tasks", a.id))
     if input(f"Run this with mode '{a.mode}'? Type yes: ").strip() != "yes":
         return print("Not run; still pending.")
-    task = core.claim_task(a.id, "running")
+    task = core.claim_task(a.id, "running", pid=os.getpid())  # the pid shows later whether this was cut off
     prompt = (f"The user approved this task, which was written by Muse.\nTitle: {task['title']}\n"
-              f"{task['instructions']}\nDone when: {task['done_when']}\nEnd with a short report. Include no secrets.\n{core.REPORT_FORMAT}")
+              f"{task['instructions']}\nDone when: {task['done_when']}\nEnd with a short report. Include no secrets.\n{core.REPORT_FORMAT}"
+              + ("\nAn earlier attempt was interrupted. First check what is already done; do not do it twice." if task.get("interrupted") else ""))
     outcome, text = "failed", "Interrupted."
     # --strict-mcp-config keeps Muse's tasks away from the user's connectors (Gmail, Drive, ...).
     try:
@@ -47,6 +53,14 @@ def auto(a):
     print("Read-only tasks run by themselves:", "on" if core.config()["auto_read_only"] else "off")
 
 
+def notice(t):
+    if "project" not in t:
+        return f"Muse left a message: {t['id']}"
+    if t["status"] == "running":
+        return f"Muse task marked as running for a long time, maybe interrupted: {t['id']} in {t['project']}"
+    return f"Muse task waiting for approval: {t['id']} in {t['project']}"
+
+
 def watch(a):
     """Wait for new tasks that need approval or messages from Muse, print one line each, then exit.
 
@@ -65,8 +79,7 @@ def watch(a):
     while os.getppid() == parent:  # an orphan would use up announcements that nobody hears
         fresh = core.unannounced()
         for t in fresh:
-            line = f"Muse task waiting for approval: {t['id']} in {t['project']}" if "project" in t else f"Muse left a message: {t['id']}"
-            print(line, file=out, flush=True)
+            print(notice(t), file=out, flush=True)
         if fresh:
             if a.hook:
                 sys.exit(2)
@@ -94,6 +107,11 @@ def result(a):
 def claim(a):
     """Mark a task the user approved in the listening session as running."""
     show(core.claim_task(a.id, "running"))
+
+
+def reopen(a):
+    """Put back a task whose session was cut off. It waits for approval again."""
+    show(core.reopen(a.id))
 
 
 def finish(a):
@@ -132,6 +150,7 @@ def main():
     x = s.add_parser("messages", help="show messages Muse left"); x.add_argument("id", nargs="?"); x.set_defaults(f=messages)
     x = s.add_parser("result", help="show a task and its full report"); x.add_argument("id"); x.set_defaults(f=result)
     x = s.add_parser("claim", help="mark an approved task as running"); x.add_argument("id"); x.set_defaults(f=claim)
+    x = s.add_parser("reopen", help="put a claimed task that was cut off back to waiting for approval"); x.add_argument("id"); x.set_defaults(f=reopen)
     x = s.add_parser("finish", help="send the result of a claimed task to Muse")
     x.add_argument("id"); x.add_argument("outcome", choices=["done", "failed"]); x.add_argument("report"); x.set_defaults(f=finish)
     s.add_parser("new-key", help="create a key and copy it").set_defaults(f=new_key)
