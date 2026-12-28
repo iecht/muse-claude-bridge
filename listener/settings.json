@@ -1,6 +1,42 @@
 {
+  "inputNeededNotifEnabled": true,
+  "agentPushNotifEnabled": true,
   "hooks": {
-    "SessionStart": [{"hooks": [{"type": "command", "command": "$HOME/.local/share/muse-bridge/bridgectl watch --hook", "asyncRewake": true, "timeout": 604800}]}],
-    "Stop": [{"hooks": [{"type": "command", "command": "$HOME/.local/share/muse-bridge/bridgectl watch --hook", "asyncRewake": true, "timeout": 604800}]}]
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.local/share/muse-bridge/bridgectl watch --hook --pending",
+            "asyncRewake": true,
+            "timeout": 604800
+          }
+        ]
+      },
+      {
+        "matcher": "clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.local/share/muse-bridge/bridgectl watch --hook",
+            "asyncRewake": true,
+            "timeout": 604800
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.local/share/muse-bridge/bridgectl watch --hook",
+            "asyncRewake": true,
+            "timeout": 604800
+          }
+        ]
+      }
+    ]
   }
 }

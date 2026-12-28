@@ -12,15 +12,18 @@ agently = tmp / "agently"
 agently.write_text('#!/bin/sh\nd=$(dirname "$0")\n[ -e "$d/mail-down" ] && { echo offline >&2; exit 1; }\nprintf "%s\\n" "$@" >> "$d/mails"\n')
 agently.chmod(0o755)
 os.environ["MUSE_BRIDGE_AGENTLY"] = str(agently)
+# python test_bridge.py zh: the same with Chinese texts and a named user
+language = {"language": "zh", "user_name": "Sam"} if "zh" in sys.argv[1:] else {}
+PORT = 8799
+board, repo = tmp / "bridge.md", tmp / "repo"
+(tmp / "state").mkdir()
+(tmp / "state/config.json").write_text(json.dumps({"port": PORT, "projects": {"demo": str(repo)}, "board": str(board), **language}))
 import core, mailer, runner, httpx2 as httpx  # noqa: E402
 
-PORT = 8799
-board = tmp / "bridge.md"
+assert (core.NEEDED == "需要 Sam 做什么") == bool(language)
 board.write_text(f"# t\n\n{core.MUSE}\n\nold entry\n\n{core.CLAUDE}\n\nclaude entry\n", encoding="utf-8")
-repo = tmp / "repo"
 subprocess.run(["git", "init", "-q", str(repo)], check=True)
 (repo / "a.txt").write_text("x")
-core.save_config({"port": PORT, "projects": {"demo": str(repo)}, "board": str(board)})
 KEY = core.new_key()
 core.save_config({**core.config(), "browser": True})
 URL = f"http://127.0.0.1:{PORT}/mcp"
@@ -58,6 +61,12 @@ async def run():
         assert not (await call(c, "dispatch_task", project="demo", **good))[0]
         assert [t["status"] for t in core.items("tasks")] == ["pending_approval"]
 
+        assert (await call(c, "dispatch_task", **good))[0]  # no project named and no default set
+        core.save_config({**core.config(), "default_project": "demo"})
+        assert not (await call(c, "dispatch_task", **good))[0]
+        assert [t["project"] for t in core.items("tasks")] == ["demo", "demo"]
+        core._path("tasks", core.items("tasks")[-1]["id"]).unlink()
+
         # read_only still waits while the switch is off
         assert "pending_approval" in (await call(c, "dispatch_task", project="demo", read_only=True, **good))[1]
         assert not (tmp / "args").exists()
@@ -71,7 +80,9 @@ async def run():
             await asyncio.sleep(0.1)
         states = [t["status"] for t in core.items("tasks")]
         assert states.count("done") == core.AUTO_PER_HOUR and states.count("pending_approval") == 4, states
-        assert len(core.unannounced()) == 4 and core.unannounced() == []  # each is announced once
+        told = core.unannounced()  # waiting tasks and finished automatic ones, each once
+        assert len(told) == 4 + core.AUTO_PER_HOUR and core.unannounced() == []
+        assert sum(bool(t.get("tell_user")) for t in told) == core.AUTO_PER_HOUR
         found = (await call(c, "task_status"))[2]["result"]
         assert len(found) == len(states) and [t["created"] for t in found] == sorted((t["created"] for t in found), reverse=True)
         for t in found:
@@ -98,6 +109,7 @@ async def run():
         lines = board.read_text(encoding="utf-8").splitlines()
         assert lines.count(core.CLAUDE) == 1 and "old entry" in lines and "claude entry" in lines
         assert lines.index("> forged") < lines.index(core.CLAUDE)
+
         # attachments: add only, checked against the sender's hash, bounded
         folder, sha = core.HOME / "attachments", lambda s: hashlib.sha256(s.encode()).hexdigest()
 
@@ -135,30 +147,41 @@ again = core.load("tasks", cut["id"])  # a read-only task that was cut off runs 
 assert again["status"] == "queued" and again["interrupted"] == 1 and "started" not in again and not core.items("inbox")
 core.claim_task(cut["id"], "running", only="queued"); runner.recover()
 assert core.load("tasks", cut["id"])["status"] == "failed"
+# a finished automatic task wakes the listener, which can read the whole report; one from before this feature does not
+ctl = [sys.executable, str(Path(__file__).with_name("bridgectl.py"))]
+core.save("tasks", {**cut, "id": "0101-000000-bbbbbb", "status": "done"})
+r = subprocess.run([*ctl, "watch", "--hook"], capture_output=True, text=True, timeout=30)
+assert r.returncode == 2 and r.stderr.strip() == f"Muse read-only task finished: {cut['id']} in demo", r
+r = subprocess.run([*ctl, "watch", "--hook", "--pending"], capture_output=True, text=True, timeout=30)
+assert r.returncode == 2 and r.stderr.count(cut["id"]) == 1, r  # still unread, so a restart reports it again
+assert "Interrupted by a restart" in subprocess.run([*ctl, "result", cut["id"]], capture_output=True, text=True).stdout
+assert "tell_user" not in core.load("tasks", cut["id"])  # read once, no more reminders
+(core.HOME / "announced.json").unlink()
+core._path("tasks", "0101-000000-bbbbbb").unlink()
 core._path("tasks", cut["id"]).unlink()
 for i in core.items("inbox"): core._path("inbox", i["id"]).unlink()
 
-ctl = [sys.executable, str(Path(__file__).with_name("bridgectl.py"))]
+CUT = core.T["cut_notice"].split("{")[0]
 # reports: fixed sections, nothing lost, and a cut that says so
 auto, by_hand = {"id": "0101-000000-cccccc", "title": "R", "auto": True}, {"id": "0101-000000-dddddd", "title": "R"}
 whole = "\n".join(f"## {s}\n{s}-text" for s in core.SECTIONS)
 assert core.format_report(by_hand, "done", whole)[0] == whole.replace("-text\n", "-text\n\n")
-assert core.format_report(by_hand, "done", "just text\n## Other\nmore")[0].startswith("## Summary\njust text\n## Other\nmore\n\n## Changed\nNot stated.")
-assert "## Changed\nNone (read-only task)." in core.format_report(auto, "done", "x")[0]
-assert "## Changed\nNone (the task was not run)." in core.format_report(by_hand, "rejected", "x")[0]
-repeated = core.sections("## Summary\na\n## Verified\nb\n## Summary\nc")
-assert repeated["Summary"] == "a" and repeated["Verified"] == "b\n## Summary\nc"
+assert core.format_report(by_hand, "done", "just text\n## Other\nmore")[0].startswith(f"## {core.SUMMARY}\njust text\n## Other\nmore\n\n## {core.CHANGED}\n{core.UNSTATED}")
+assert f"## {core.CHANGED}\n" + core.T["read_only"] in core.format_report(auto, "done", "x")[0]
+assert f"## {core.CHANGED}\n" + core.T["not_run"] in core.format_report(by_hand, "rejected", "x")[0]
+repeated = core.sections(f"## {core.SUMMARY}\na\n## {core.VERIFIED}\nb\n## {core.SUMMARY}\nc")
+assert repeated[core.SUMMARY] == "a" and repeated[core.VERIFIED] == f"b\n## {core.SUMMARY}\nc"
 for size, cut in ((core.MAX_REPORT - 200, False), (core.MAX_REPORT * 3, True)):
-    text = whole.replace("Changed-text", "x" * size)
+    text = whole.replace(core.CHANGED + "-text", "x" * size)
     body, was_cut = core.format_report(by_hand, "done", text)
-    assert was_cut == cut == ("REPORT CUT" in body) and len(body) <= core.MAX_REPORT and "Needed from the user-text" in body, (size, len(body))
+    assert was_cut == cut == (CUT in body) and len(body) <= core.MAX_REPORT and core.NEEDED + "-text" in body, (size, len(body))
 all_long, _ = core.format_report(by_hand, "done", "\n".join(f"## {s}\n" + "y" * 30000 for s in core.SECTIONS))
 assert len(all_long) <= core.MAX_REPORT and all(f"## {s}\ny" in all_long for s in core.SECTIONS)
 core.save("tasks", {**by_hand, "created": "2020-01-01T00:00:00+09:00", "status": "running", "project": "demo", "instructions": "x", "done_when": "y"})
 runner.finish(core.load("tasks", by_hand["id"]), "done", whole + "z" * 30000)
-assert "REPORT CUT" in core.items("inbox")[0]["body"]
+assert CUT in core.items("inbox")[0]["body"]
 r = subprocess.run([*ctl, "result", by_hand["id"]], capture_output=True, text=True, check=True)
-assert "z" * 30000 in r.stdout and "REPORT CUT" not in r.stdout  # the whole report stays on the Mac
+assert "z" * 30000 in r.stdout and CUT not in r.stdout  # the whole report stays on the Mac
 assert (core.HOME / "reports" / f"{by_hand['id']}.md").stat().st_mode & 0o77 == 0
 core._path("tasks", by_hand["id"]).unlink()
 for i in core.items("inbox"): core._path("inbox", i["id"]).unlink()
@@ -169,26 +192,43 @@ for extra, want in (([], False), (["--reason", "too\nbroad token=abc123"], True)
     subprocess.run([*ctl, "reject", rid, *extra], check=True, capture_output=True)
     said = next(i["body"] for i in core.items("inbox") if i["task_id"] == rid)
     assert core.load("tasks", rid)["status"] == "rejected" and "The user rejected this task." in said and "abc123" not in said
-    assert ("Reason: too broad" in said) == want and "None (the task was not run)." in said
+    assert (core.T["reason"].format(reason="too broad") in said) == want and core.T["not_run"] in said
     core._path("tasks", rid).unlink()
 for i in core.items("inbox"): core._path("inbox", i["id"]).unlink()
 
 # the listening session: the hook wakes it, then claim and finish report to Muse
+ctl = [sys.executable, str(Path(__file__).with_name("bridgectl.py"))]
 tid = core.add_task("demo", "hooked", "x", "y")["id"]
+core.save_config({**core.config(), "notify_session": "cse_0123456789abc"})
+assert subprocess.run([*ctl, "watch", "--hook"], capture_output=True, timeout=30).returncode == 0  # a project thread does this job
+assert not (core.HOME / "announced.json").exists()
+core.save_config({**core.config(), "notify_session": ""})
 r = subprocess.run([*ctl, "watch", "--hook"], capture_output=True, text=True, timeout=30)
 assert r.returncode == 2 and tid in r.stderr, r
+r = subprocess.run([*ctl, "watch", "--hook", "--pending"], capture_output=True, text=True, timeout=30)
+assert r.returncode == 2 and r.stderr.count(tid) == 1, r  # reported again after a restart
 (tmp / "report").write_text("ok token=abc123")
 assert subprocess.run([*ctl, "finish", tid, "done", str(tmp / "report")], capture_output=True).returncode != 0
 subprocess.run([*ctl, "claim", tid], check=True, capture_output=True)
 r = subprocess.run([*ctl, "finish", tid, "done", str(tmp / "report")], capture_output=True, text=True)
-assert r.returncode and "Verified" in r.stderr and core.load("tasks", tid)["status"] == "running" and not core.items("inbox"), r
-(tmp / "report").write_text(whole.replace("Summary-text", "ok token=abc123"))
+assert r.returncode and core.VERIFIED in r.stderr and core.load("tasks", tid)["status"] == "running" and not core.items("inbox"), r
+(tmp / "report").write_text(whole.replace(core.SUMMARY + "-text", "ok token=abc123"))
 subprocess.run([*ctl, "finish", tid, "done", str(tmp / "report")], check=True)
 assert core.load("tasks", tid)["started"] and core.load("tasks", tid)["finished"]
 assert core.load("tasks", tid)["status"] == "done" and "abc123" not in core.items("inbox")[0]["body"]
 core._path("tasks", tid).unlink()
 (core.HOME / "announced.json").unlink()
 for i in core.items("inbox"): core._path("inbox", i["id"]).unlink()
+
+# a listener that restarts after a crash waits for the old copy to let go of the lock
+core.leave("lock", "x")
+held = subprocess.Popen([sys.executable, "-c", "import fcntl,sys,time; f=open(sys.argv[1],'w'); fcntl.flock(f,fcntl.LOCK_EX); print(1,flush=True); time.sleep(3)",
+                         str(core.HOME / "listener.lock")], stdout=subprocess.PIPE)
+held.stdout.readline()
+r = subprocess.run([*ctl, "watch", "--hook"], capture_output=True, text=True, timeout=30)
+assert r.returncode == 2 and "left a message" in r.stderr, r
+held.wait()
+core._path("messages", core.items("messages")[-1]["id"]).unlink()
 
 # an approved task that was cut off waits for approval again and is announced again; it never restarts by itself
 ago = lambda s: (core.now() - core.timedelta(seconds=s)).isoformat(timespec="seconds")
@@ -219,6 +259,10 @@ r = subprocess.run([*ctl, "reopen", tid], capture_output=True, text=True, check=
 assert "Interrupted 3 time(s)" in r.stdout and core.load("tasks", tid)["status"] == "pending_approval"
 assert subprocess.run([*ctl, "reopen", tid], capture_output=True).returncode != 0
 assert "overdue" not in core.load("tasks", tid)
+begun(100)
+mark = core.HOME / "thread-server.started"; mark.touch()  # the duty thread's server restarted
+assert core.check_running() == [tid]
+mark.unlink()
 assert core.items("inbox") == []                        # Muse gets no report for a task that is not over
 core.boot_time = real_boot
 core._path("tasks", tid).unlink(); (core.HOME / "announced.json").unlink()
@@ -248,10 +292,10 @@ assert not mailer.step(quiet)  # waits before the retry
 mailer.update(mailed()["id"], at="2020-01-01T00:00:00+09:00")
 assert mailer.step(quiet) and state()["status"] == "sent" and not mailer.step(quiet)
 sent = (tmp / "mails").read_text()
-assert "[MUSE-BRIDGE] 完成：Mail me 0101-000000-aaaaaa" in sent and "任务标题: Mail me" in sent and "结果: 任务已执行完" in sent and "muse@example.com" in sent and mailed()["id"] in sent
+assert "[MUSE-BRIDGE] " + core.T["outcomes"]["done"][0] + core.T["mail_colon"] + "Mail me 0101-000000-aaaaaa" in sent and core.T["mail_title"].format(v="Mail me") in sent and core.T["mail_outcome"].format(v=core.T["outcomes"]["done"][1]) in sent and "muse@example.com" in sent and mailed()["id"] in sent
 assert "PRIVATE REPORT" not in sent and sent.count("+send") == 1
 r = subprocess.run([*[sys.executable, str(Path(__file__).with_name("bridgectl.py"))], "send", "Hello Muse", "SECRET BODY"], check=True, capture_output=True, text=True)
-assert mailer.step(quiet) and r.stdout.strip() in (tmp / "mails").read_text() and not any(w in (tmp / "mails").read_text() for w in ("SECRET BODY",)) and "新消息：Hello Muse" in (tmp / "mails").read_text()
+assert mailer.step(quiet) and r.stdout.strip() in (tmp / "mails").read_text() and not any(w in (tmp / "mails").read_text() for w in ("SECRET BODY",)) and core.T["new_message"] + core.T["mail_colon"] + "Hello Muse" in (tmp / "mails").read_text()
 core.ack(core.post("read already", "x", mail=True)["id"])
 assert mailer.step(quiet) and [i["mail"]["status"] for i in core.items("inbox") if i["title"] == "read already"] == ["skipped"]
 for n in range(mailer.PER_DAY): core.post(f"n{n}", "x", mail=True)

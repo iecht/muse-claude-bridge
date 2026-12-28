@@ -55,7 +55,8 @@ def execute(task):
 
 
 def finish(task, outcome, text):
-    core.end_task(task, outcome)
+    # Nobody approved an automatic task, so the listening session tells the user about it (see core.unannounced).
+    core.end_task(task, outcome, **({"tell_user": True} if task.get("auto") else {}))
     core.report(task, outcome, text)
 
 

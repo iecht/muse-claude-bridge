@@ -5,3 +5,4 @@ state/
 *.log
 key.sha256
 config.json
+CLAUDE.private.md

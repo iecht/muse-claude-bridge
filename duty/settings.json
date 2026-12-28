@@ -1,0 +1,5 @@
+{
+  "inputNeededNotifEnabled": true,
+  "agentPushNotifEnabled": true,
+  "disableClaudeAiConnectors": true
+}

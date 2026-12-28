@@ -6,15 +6,17 @@ from pathlib import Path
 
 from mcp.server.mcpserver.exceptions import ToolError
 
+import texts
+
 HOME = Path(os.environ.get("MUSE_BRIDGE_HOME", Path.home() / ".local/share/muse-bridge/state"))
 JST = timezone(timedelta(hours=9))
 ID_RE = re.compile(r"^[a-z0-9-]{6,40}$")
-FILE_NAME = re.compile(r"\w[\w .()-]*\.(md|csv|txt|json)")  # no path separators, no leading dot
-MAX_FILE, MAX_FILES, MAX_FILES_TOTAL = 100 * 1024, 200, 20 * 1024 * 1024  # bytes, count, bytes
 MAX_PENDING = 20
 MAX_REPORT = 20000  # characters of one report that go to Muse
 AUTO_PER_HOUR = 6
 OVERDUE = 3 * 3600  # seconds an approved task may run before the session is asked whether it still does
+FILE_NAME = re.compile(r"\w[\w .()-]*\.(md|csv|txt|json)")  # no path separators, no leading dot
+MAX_FILE, MAX_FILES, MAX_FILES_TOTAL = 100 * 1024, 200, 20 * 1024 * 1024  # bytes, count, bytes
 DEFAULTS = {
     "port": 8765,
     "public_hosts": [],       # tunnel hostnames, e.g. ["bridge.example.com"]
@@ -22,6 +24,10 @@ DEFAULTS = {
     "browser": False,         # let Muse operate the ego browser with fixed steps (see browser.py)
     "notify_email": "",       # where to send notices about new inbox messages; empty turns them off
     "projects": {},           # name -> absolute path; the only folders Muse can name
+    "default_project": "",    # used when Muse names no project; empty: Muse has to name one
+    "language": "en",         # of reports, notices and emails: "en" or "zh" (see texts.py)
+    "user_name": "",          # what those texts call the user; empty: "the user"
+    "notify_session": "",     # the project thread that notifier.py wakes (cse_...); empty: use the listening session
     "board": str(Path.home() / "Library/Application Support/MUSE/bridge.md"),
 }
 
@@ -116,6 +122,7 @@ def new_id():
 
 def add_task(project, title, instructions, done_when, read_only=False):
     cfg = config()
+    project = project or cfg["default_project"]
     if project not in cfg["projects"]:
         raise BridgeError("unknown project; call git_status for the allowed names")
     with locked():
@@ -162,6 +169,14 @@ def boot_time():
     return float(m[1]) if m else 0.0
 
 
+def session_start():
+    """When the program that serves the thread which carries out approved tasks last started; 0 if there is none."""
+    try:
+        return (HOME / "thread-server.started").stat().st_mtime
+    except FileNotFoundError:
+        return 0.0
+
+
 def forget(task_id):
     """Let the listening session hear about a task once more. Call with the lock held."""
     path = HOME / "announced.json"
@@ -198,7 +213,7 @@ def alive(pid):
 
 
 def check_running():
-    """Look for approved tasks that were cut off. One is put back when the Mac restarted or its program is gone;
+    """Look for approved tasks that were cut off. One is put back when the Mac or the thread server restarted or its program is gone;
     it may be half done, so it never starts again without a new approval. One that has only taken very long may still
     be going on: it is marked, so that the listening session is asked. Return the ids that were put back."""
     back, boot = [], boot_time()
@@ -207,7 +222,7 @@ def check_running():
             if task["status"] != "running" or task.get("auto") or not task.get("started"):
                 continue
             start = datetime.fromisoformat(task["started"]).timestamp()
-            if start < boot or ("pid" in task and not alive(task["pid"])):
+            if start < boot or start < session_start() or ("pid" in task and not alive(task["pid"])):
                 back.append(put_back(task)["id"])
             elif "pid" not in task and not task.get("overdue") and now().timestamp() - start > OVERDUE:
                 save("tasks", {**task, "overdue": True})
@@ -240,12 +255,13 @@ def post(title, body, task_id=None, mail=False):
 
 
 # --- reports: always the same sections, in the same order ---
-SECTIONS = ("Summary", "Changed", "Verified", "Not done", "Needed from the user")
-UNSTATED = "Not stated."
-HEADING = re.compile(r"^#{1,6}\s*(" + "|".join(map(re.escape, SECTIONS)) + r")\s*:?\s*$")
-REPORT_FORMAT = ("Write the report under exactly these Markdown headings, in this order, and write None where there is nothing to say:\n"
+T = texts.load(config()["language"], config()["user_name"])
+SECTIONS, UNSTATED = T["sections"], T["unstated"]
+SUMMARY, CHANGED, VERIFIED, NOT_DONE, NEEDED = SECTIONS
+HEADING = re.compile(r"^#{1,6}\s*(" + "|".join(map(re.escape, SECTIONS)) + r")\s*[:：]?\s*$")
+REPORT_FORMAT = (f"Write the report under exactly these Markdown headings, in this order, and write {T['none']} where there is nothing to say:\n"
                  + "\n".join(f"## {s}" for s in SECTIONS)
-                 + "\nUnder Verified list only what was actually checked and how; put anything skipped or unverified under Not done.")
+                 + f"\nUnder {VERIFIED} list only what was actually checked and how; put anything skipped or unverified under {NOT_DONE}.")
 
 
 def sections(text):
@@ -277,19 +293,18 @@ def format_report(task, outcome, text):
     Only the longest sections are cut, so what the user has to do is not lost at the end."""
     parts = sections(text)
     if outcome == "rejected":
-        parts["Changed"] = parts["Changed"] or "None (the task was not run)."
+        parts[CHANGED] = parts[CHANGED] or T["not_run"]
     elif task.get("auto"):  # these run with read and search tools only, see runner.command
-        parts["Changed"] = parts["Changed"] or "None (read-only task)."
+        parts[CHANGED] = parts[CHANGED] or T["read_only"]
     parts = {s: body or UNSTATED for s, body in parts.items()}
     render = lambda p: "\n\n".join(f"## {s}\n{body}" for s, body in p.items())
     full = render(parts)
     if len(full) <= MAX_REPORT:
         return full, False
     cap = shared_cap([len(b) for b in parts.values()], MAX_REPORT - 500)  # 500: headings and the notes below
-    cut = {s: b if len(b) <= cap else f"{b[:cap]}\n... [{len(b) - cap} characters cut here]" for s, b in parts.items()}
-    names = ", ".join(s for s, b in parts.items() if len(b) > cap)
-    return (f"[REPORT CUT] The full report has {len(full)} characters; the limit is {MAX_REPORT}. Sections cut: {names}. "
-            f"The whole report stays on the Mac. Send a narrower task if you need the rest.\n\n{render(cut)}"), True
+    cut = {s: b if len(b) <= cap else f"{b[:cap]}\n" + T["cut_here"].format(n=len(b) - cap) for s, b in parts.items()}
+    names = T["comma"].join(s for s, b in parts.items() if len(b) > cap)
+    return T["cut_notice"].format(total=len(full), limit=MAX_REPORT, names=names) + f"\n\n{render(cut)}", True
 
 
 def report(task, outcome, text):
@@ -345,13 +360,18 @@ def put_file(name, content, sha256):
     return {"file": file, "bytes": len(data), "sha256": saved, "already_there": False}
 
 
+def waiting():
+    """What the user should hear about: pending or possibly interrupted tasks, finished automatic tasks and Muse's messages."""
+    return [t for t in items("tasks") if needs_user(t) or t.get("tell_user")] + items("messages")
+
+
 def unannounced():
-    """Return pending or possibly interrupted tasks and Muse's messages that the Claude session has not been told about, once each."""
+    """Return what the Claude session has not been told about, once each: pending tasks, finished automatic
+    tasks and Muse's messages."""
     with locked():
         path = HOME / "announced.json"
         known = set(json.loads(path.read_text())) if path.exists() else set()
-        waiting = [t for t in items("tasks") if needs_user(t)] + items("messages")
-        fresh = [t for t in waiting if t["id"] not in known]
+        fresh = [t for t in waiting() if t["id"] not in known]
         if fresh:
             write_private(path, json.dumps(sorted(known | {t["id"] for t in fresh})))
     return fresh

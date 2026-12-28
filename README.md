@@ -8,7 +8,7 @@ Let a cloud AI assistant (built with Meta Muse) hand work to Claude Code on your
 
 Both run in one service. The second relies on the first for its connection and authentication.
 
-### 1. The bridge (`server.py` `core.py` `runner.py` `mailer.py` `bridgectl.py` `listener/`)
+### 1. The bridge (`server.py` `core.py` `runner.py` `mailer.py` `notifier.py` `bridgectl.py` `listener/` `duty/`)
 
 - `dispatch_task` queues a task. Tasks that change things wait for your approval on the Mac. Read-only tasks can be set to run by themselves (they can only read the project folder)
 - `task_status` shows how far a task is, read-only
@@ -17,7 +17,8 @@ Both run in one service. The second relies on the first for its connection and a
 - Reports always have the same five sections: Summary, Changed, Verified, Not done, Needed from the user. A report over 20,000 characters says that it was cut and where; `bridgectl result <id>` shows the whole one on the Mac
 - A task that is cut off is not lost: a read-only one runs once more, an approved one goes back to waiting for your approval, because it may be half done. `bridgectl reopen <id>` does this by hand
 - Optional: a short email that only acts as a doorbell when something new arrives (needs `agently-cli`)
-- `listener/`: a standing Claude Code session that asks you when a task is waiting and tells you when the remote assistant leaves a message
+- `listener/`: a Claude Code session that you keep open. It asks you when a task is waiting, reports read-only tasks that have finished, and passes on messages
+- Or a [duty thread](docs/duty-thread.md): a project thread on claude.ai that does the same, kept available in the background, with reminders
 - The service listens on 127.0.0.1 only, and every request needs a key (only its hash is stored)
 
 ### 2. The restricted browser (`browser.py` `ego.py`)
@@ -41,14 +42,20 @@ Both run in one service. The second relies on the first for its connection and a
   "board": "/absolute/path/bridge.md",
   "browser": false,
   "auto_read_only": false,
+  "default_project": "",
+  "language": "en",
+  "user_name": "",
+  "notify_session": "",
   "notify_email": ""
 }
 ```
 
+   `default_project` is used when the assistant names no project. `language` (`en` or `zh`) and `user_name` set the wording of reports, notices and emails. Leave `notify_session` empty for now.
+
 3. Create the file that `board` points to, with two headings: `## Muse → Claude Code` and `## Claude Code → Muse`
 4. Run `~/.local/share/muse-bridge/bridgectl new-key` and paste the key into the remote assistant's secure field
 5. Expose port 8765 to the remote assistant through your own HTTPS tunnel
-6. Open a Claude Code session in `~/.local/share/muse-bridge/listener/` to listen for tasks
+6. Open a Claude Code session in `~/.local/share/muse-bridge/listener/` to listen for tasks, or set up a [duty thread](docs/duty-thread.md)
 
 Restart after changing the config: `launchctl kickstart -k gui/$(id -u)/local.muse-bridge.server`
 
@@ -58,9 +65,14 @@ If your projects are in iCloud Drive, macOS may keep some files only in the clou
 
 Read [what Muse can and cannot do](docs/muse-limits.md), then forward the [first authorization](docs/first-authorization.md) to Muse yourself.
 
+## How it is meant to work
+
+[Product](docs/PRODUCT.md) · [Design](docs/DESIGN.md) · [Security](docs/SECURITY.md)
+
 ## Tests
 
-- `python test_bridge.py`: tests the bridge with throwaway data
+- `python test_bridge.py`: tests the bridge with throwaway data (add `zh` for the Chinese texts)
+- `python test_notifier.py`: tests the notifier; nothing is sent
 - `python test_browser.py`: needs ego lite installed; visits public example pages only
 
 ## Risks

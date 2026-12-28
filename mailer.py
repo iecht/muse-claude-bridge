@@ -21,23 +21,20 @@ def deliver(to, subject, body):
         raise RuntimeError(f"exit {r.returncode}: {' '.join((r.stdout + r.stderr).split())[:300]}")
 
 
-OUTCOMES = {"done": ("完成", "任务已执行完，详情在收件箱。"), "failed": ("出错", "任务执行失败，详情在收件箱。"),
-            "rejected": ("已拒绝", "任务未获批准，没有执行。")}
-
-
 def compose(item):
     """A bare signal: what happened, the title and the ids. Muse's safety check blocks mail that tells it to do
     things, so the text only states facts: a message title names its topic and asks for nothing."""
+    t, line = core.T, lambda name, value: core.T["mail_" + name].format(v=value)
     if item["task_id"]:
         outcome, _, title = " ".join(item["title"].split()).partition("] ")
-        kind, summary = OUTCOMES.get(outcome.lstrip("["), ("已结束", "任务已结束，详情在收件箱。"))
-        subject = f"[MUSE-BRIDGE] {kind}：{title[:80]} {item['task_id']}"
-        lines = [f"任务编号: {item['task_id']}", f"任务标题: {title}", f"结果: {summary}"]
+        kind, summary = t["outcomes"].get(outcome.lstrip("["), t["ended"])
+        subject = f"[MUSE-BRIDGE] {kind}{t['mail_colon']}{title[:80]} {item['task_id']}"
+        lines = [line("task", item["task_id"]), line("title", title), line("outcome", summary)]
     else:
-        kind, topic = "新消息", " ".join(item["title"].split())
-        lines = [f"消息主题: {topic}", "结果: 收件箱里有一条新消息。"]
-        subject = f"[MUSE-BRIDGE] {kind}：{topic[:80]} {item['id']}"
-    return subject, "\n".join([f"类型: {kind}", f"收件箱编号: {item['id']}", *lines]) + "\n"
+        kind, topic = t["new_message"], " ".join(item["title"].split())
+        lines = [line("topic", topic), line("outcome", t["mail_waiting"])]
+        subject = f"[MUSE-BRIDGE] {kind}{t['mail_colon']}{topic[:80]} {item['id']}"
+    return subject, "\n".join([line("kind", kind), line("inbox", item["id"]), *lines]) + "\n"
 
 
 def update(item_id, **changes):

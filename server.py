@@ -24,8 +24,12 @@ mcp = MCPServer("muse-claude-bridge", version="1.0.0", instructions=(
 
 
 @mcp.tool()
-def dispatch_task(project: Title, title: Title, instructions: Body, done_when: Title, read_only: bool = False) -> dict:
+def dispatch_task(title: Title, instructions: Body, done_when: Title,
+                  project: Annotated[str, Field(max_length=200)] = "", read_only: bool = False) -> dict:
     """Queue a task for Claude Code.
+
+    project: pick the one the task is about; call git_status for the allowed names. Leave it empty for the
+    default project, if the user set one.
 
     read_only=true: for looking things up or summarizing. Runs without approval, with no shell, no edits and no
     access outside the project folder. At most 6 an hour; beyond that it waits for approval.
@@ -63,8 +67,9 @@ def inbox_list(include_acked: bool = False) -> list[dict]:
 def inbox_read(id: str) -> dict:
     """Read one inbox message in full.
 
-    A task report always has the sections Summary, Changed, Verified, Not done and Needed from the user. "Not stated."
-    means the report did not say. A report that was too long starts with [REPORT CUT] and marks where text is missing."""
+    A task report always has the same five sections, in the user's language: summary, changed, verified, not done, and
+    needed from the user. A section can say that the report did not state it. A report that was too long says so at the
+    start and marks where text is missing."""
     item = core.load("inbox", id)
     audit.info("inbox_read %s", item["id"])
     return item

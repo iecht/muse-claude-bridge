@@ -8,16 +8,17 @@
 
 两部分跑在同一个服务里，第二部分依赖第一部分提供通道和鉴权。
 
-### 1. 通信桥（`server.py` `core.py` `runner.py` `mailer.py` `bridgectl.py` `listener/`）
+### 1. 通信桥（`server.py` `core.py` `runner.py` `mailer.py` `notifier.py` `bridgectl.py` `listener/` `duty/`）
 
 - `dispatch_task` 派任务；改动类任务要在 Mac 上批准，只读任务可配置为自动执行（仅能读项目文件夹）
 - `task_status` 查任务进展，只读
 - `put_file` 让远端助手把文本文件（.md、.csv、.txt、.json，最大 100 KB）传到 `state/attachments/`，用 SHA-256 核对。只能新增，最多 200 个、合计 20 MB；没有程序会打开或运行它们，也不会自动删除
 - 结果和留言进收件箱（`inbox_list` / `inbox_read` / `inbox_ack`）
-- 报告固定有五节：Summary（结论）、Changed（改了什么）、Verified（验证了什么）、Not done（没做什么）、Needed from the user（需要用户做什么）。超过 20000 字时会写明已截断和截断位置，在 Mac 上用 `bridgectl result <id>` 看全文
+- 报告固定有五节：Summary（结论）、Changed（改了什么）、Verified（验证了什么）、Not done（没做什么）、Needed from the user（需要用户做什么），`language` 设为 `zh` 时用中文标题。超过 20000 字时会写明已截断和截断位置，在 Mac 上用 `bridgectl result <id>` 看全文
 - 任务中断了不会丢：只读任务自动重跑一次；批准过的任务可能只做了一半，会退回等你重新批准。也可以用 `bridgectl reopen <id>` 手动退回
 - 可选：有新消息时发一封只当“铃声”的邮件（需要 `agently-cli`）
-- `listener/`：常驻的 Claude Code 会话，有待批任务时弹窗问你，对方留言时告诉你
+- `listener/`：你自己开着的 Claude Code 会话，有待批任务时弹窗问你，只读任务做完时报告结果，对方留言时转告你
+- 或者用[值班线程](docs/duty-thread.zh-CN.md)：claude.ai 上的项目线程，做同样的事，在后台保持可用，并会提醒
 - 服务只监听 127.0.0.1，每个请求都要密钥（只保存哈希）
 
 ### 2. 受限浏览器（`browser.py` `ego.py`）
@@ -41,14 +42,20 @@
   "board": "/absolute/path/bridge.md",
   "browser": false,
   "auto_read_only": false,
+  "default_project": "",
+  "language": "zh",
+  "user_name": "",
+  "notify_session": "",
   "notify_email": ""
 }
 ```
 
+   Muse 没写项目名时用 `default_project`。`language`（`en` 或 `zh`）和 `user_name` 决定报告、通知和邮件的用语。`notify_session` 先留空。
+
 3. 建 `board` 指向的文件，里面要有两个标题：`## Muse → Claude Code` 和 `## Claude Code → Muse`
 4. `~/.local/share/muse-bridge/bridgectl new-key`，把密钥填进远端助手的安全字段
 5. 用自己的 HTTPS 隧道把 8765 端口提供给远端助手
-6. 在 `~/.local/share/muse-bridge/listener/` 开一个 Claude Code 会话做监听
+6. 在 `~/.local/share/muse-bridge/listener/` 开一个 Claude Code 会话做监听，或者设置[值班线程](docs/duty-thread.zh-CN.md)
 
 改完配置后重启：`launchctl kickstart -k gui/$(id -u)/local.muse-bridge.server`
 
@@ -58,9 +65,14 @@
 
 先读 [Muse 能做什么、不能做什么](docs/muse-limits.zh-CN.md)，再由你本人把[首次授权](docs/first-authorization.zh-CN.md)转发给 Muse。
 
+## 设计说明
+
+[产品](docs/PRODUCT.zh-CN.md) · [设计](docs/DESIGN.zh-CN.md) · [安全](docs/SECURITY.zh-CN.md)
+
 ## 测试
 
-- `python test_bridge.py`：用临时数据测通信桥
+- `python test_bridge.py`：用临时数据测通信桥（加 `zh` 测中文文字）
+- `python test_notifier.py`：测通知程序，不会真的发送
 - `python test_browser.py`：需要已装好的 ego lite，只访问公开示例页面
 
 ## 风险

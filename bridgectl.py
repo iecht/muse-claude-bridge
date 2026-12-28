@@ -44,7 +44,7 @@ def reject(a):
     waiting = waiting if waiting == "queued" else "pending_approval"
     reason = " ".join(runner.redact(a.reason).split())
     core.report(core.claim_task(a.id, "rejected", only=waiting), "rejected",
-                "The user rejected this task." + (f"\nReason: {reason}" if reason else ""))
+                "The user rejected this task." + ("\n" + core.T["reason"].format(reason=reason) if reason else ""))
 
 
 def auto(a):
@@ -56,6 +56,8 @@ def auto(a):
 def notice(t):
     if "project" not in t:
         return f"Muse left a message: {t['id']}"
+    if t.get("tell_user"):
+        return f"Muse read-only task finished: {t['id']} in {t['project']}"
     if t["status"] == "running":
         return f"Muse task marked as running for a long time, maybe interrupted: {t['id']} in {t['project']}"
     return f"Muse task waiting for approval: {t['id']} in {t['project']}"
@@ -65,19 +67,29 @@ def watch(a):
     """Wait for new tasks that need approval or messages from Muse, print one line each, then exit.
 
     The Claude session runs this in the background and is woken when it exits. Titles are left out: Muse wrote them.
-    With --hook it is an asyncRewake hook: exit code 2 wakes the session, and only one copy waits at a time."""
+    With --hook it is an asyncRewake hook: exit code 2 wakes the session, and only one copy waits at a time.
+    When a project thread does this job ("notify_session" in config.json), it leaves at once. With --pending, waiting tasks and unread results are reported again first, because a
+    question that was open when the listener stopped is lost."""
     out = sys.stdout
     if a.hook:
+        if core.config()["notify_session"] and not os.environ.get("MUSE_LISTENER"):
+            return
         out = sys.stderr
         core.ensure_dirs()
         lock = open(core.HOME / "listener.lock", "w")
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+        for _ in range(20):  # after a crash, the old session's copy holds the lock for a few seconds more
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                time.sleep(1)
+        else:
             return
     parent = os.getppid()
+    again = [t for t in core.items("tasks") if core.needs_user(t) or t.get("tell_user")] if a.pending else []
     while os.getppid() == parent:  # an orphan would use up announcements that nobody hears
         fresh = core.unannounced()
+        fresh, again = again + [t for t in fresh if t["id"] not in {o["id"] for o in again}], []
         for t in fresh:
             print(notice(t), file=out, flush=True)
         if fresh:
@@ -94,8 +106,11 @@ def messages(a):
 
 
 def result(a):
-    """Show one task and its full report, also when Muse got a shortened one."""
-    task = core.load("tasks", a.id)
+    """Show one task and its full report, also when Muse got a shortened one. Reading it ends the reminder after a restart."""
+    with core.locked():
+        task = core.load("tasks", a.id)
+        if task.pop("tell_user", None):
+            core.save("tasks", task)
     show(task)
     whole = core.HOME / "reports" / f"{a.id}.md"
     if whole.exists():
@@ -146,7 +161,8 @@ def main():
     x = s.add_parser("auto", help="let read-only tasks run without approval")
     x.add_argument("state", nargs="?", choices=["on", "off"]); x.set_defaults(f=auto)
     x = s.add_parser("watch", help="wait for new tasks or messages, then exit")
-    x.add_argument("--hook", action="store_true", help="run as an asyncRewake hook"); x.set_defaults(f=watch)
+    x.add_argument("--hook", action="store_true", help="run as an asyncRewake hook")
+    x.add_argument("--pending", action="store_true", help="first report again what still waits for approval or has not been read"); x.set_defaults(f=watch)
     x = s.add_parser("messages", help="show messages Muse left"); x.add_argument("id", nargs="?"); x.set_defaults(f=messages)
     x = s.add_parser("result", help="show a task and its full report"); x.add_argument("id"); x.set_defaults(f=result)
     x = s.add_parser("claim", help="mark an approved task as running"); x.add_argument("id"); x.set_defaults(f=claim)
