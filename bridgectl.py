@@ -15,7 +15,7 @@ def approve(a):
         return print("Not run; still pending.")
     task = core.claim_task(a.id, "running")
     prompt = (f"The user approved this task, which was written by Muse.\nTitle: {task['title']}\n"
-              f"{task['instructions']}\nDone when: {task['done_when']}\nEnd with a short report. Include no secrets.")
+              f"{task['instructions']}\nDone when: {task['done_when']}\nEnd with a short report. Include no secrets.\n{core.REPORT_FORMAT}")
     outcome, text = "failed", "Interrupted."
     # --strict-mcp-config keeps Muse's tasks away from the user's connectors (Gmail, Drive, ...).
     try:
@@ -26,8 +26,7 @@ def approve(a):
     except subprocess.TimeoutExpired:
         text = "Timed out after one hour."
     finally:
-        with core.locked():
-            core.save("tasks", {**task, "status": outcome})
+        core.end_task(task, outcome)
     print(text)
     if input("\nSend this report to Muse? Type yes: ").strip() != "yes":
         text = "Finished. The user kept the report on the Mac."
@@ -37,7 +36,9 @@ def approve(a):
 def reject(a):
     waiting = core.load("tasks", a.id)["status"]
     waiting = waiting if waiting == "queued" else "pending_approval"
-    core.report(core.claim_task(a.id, "rejected", only=waiting), "rejected", "The user rejected this task.")
+    reason = " ".join(runner.redact(a.reason).split())
+    core.report(core.claim_task(a.id, "rejected", only=waiting), "rejected",
+                "The user rejected this task." + (f"\nReason: {reason}" if reason else ""))
 
 
 def auto(a):
@@ -79,6 +80,17 @@ def messages(a):
         print(f"{m['id']}  {m['created']}\n  {m['title']}\n  {m['body']}\n")
 
 
+def result(a):
+    """Show one task and its full report, also when Muse got a shortened one."""
+    task = core.load("tasks", a.id)
+    show(task)
+    whole = core.HOME / "reports" / f"{a.id}.md"
+    if whole.exists():
+        return print("--- Full report (Muse got a shortened copy) ---\n" + whole.read_text(encoding="utf-8"))
+    found = [i["body"] for i in core.items("inbox") if i.get("task_id") == a.id]
+    print("--- Report ---\n" + ("\n\n".join(found) or "No report yet."))
+
+
 def claim(a):
     """Mark a task the user approved in the listening session as running."""
     show(core.claim_task(a.id, "running"))
@@ -89,7 +101,11 @@ def finish(a):
     if task["status"] != "running":
         sys.exit(f"task is {task['status']}, not running")
     with open(a.report, encoding="utf-8", errors="replace") as f:
-        runner.finish(task, a.outcome, runner.redact(f.read().strip()) or "No output.")
+        text = runner.redact(f.read().strip())
+    missing = [s for s, body in core.sections(text).items() if not body]
+    if missing:
+        sys.exit(f"Not sent; the task is still running. Missing in the report: {', '.join(missing)}\n{core.REPORT_FORMAT}")
+    runner.finish(task, a.outcome, text)
 
 
 def new_key(a):
@@ -105,7 +121,8 @@ def main():
     x.add_argument("id")
     x.add_argument("--mode", choices=["plan", "acceptEdits"], default="plan", help="plan is read-only (default)")
     x.set_defaults(f=approve)
-    x = s.add_parser("reject"); x.add_argument("id"); x.set_defaults(f=reject)
+    x = s.add_parser("reject", help="reject a task"); x.add_argument("id")
+    x.add_argument("--reason", default="", help="the user's reason, which is sent to Muse"); x.set_defaults(f=reject)
     x = s.add_parser("send", help="leave a message in Muse's inbox; an email with its id and title follows; the title names the topic, never a request"); x.add_argument("title"); x.add_argument("body")
     x.set_defaults(f=lambda a: print(core.post(a.title, a.body, mail=True)["id"]))
     x = s.add_parser("auto", help="let read-only tasks run without approval")
@@ -113,6 +130,7 @@ def main():
     x = s.add_parser("watch", help="wait for new tasks or messages, then exit")
     x.add_argument("--hook", action="store_true", help="run as an asyncRewake hook"); x.set_defaults(f=watch)
     x = s.add_parser("messages", help="show messages Muse left"); x.add_argument("id", nargs="?"); x.set_defaults(f=messages)
+    x = s.add_parser("result", help="show a task and its full report"); x.add_argument("id"); x.set_defaults(f=result)
     x = s.add_parser("claim", help="mark an approved task as running"); x.add_argument("id"); x.set_defaults(f=claim)
     x = s.add_parser("finish", help="send the result of a claimed task to Muse")
     x.add_argument("id"); x.add_argument("outcome", choices=["done", "failed"]); x.add_argument("report"); x.set_defaults(f=finish)

@@ -17,8 +17,8 @@ This session does two things only: it asks the user when the Muse bridge has a t
 4. Execute only when the user personally answers "Approve":
    - Run `bridgectl claim <id>`, then work in the task's project folder.
    - Use no connectors (Gmail, Drive or other MCP tools) while executing. Ask before anything beyond what the task describes.
-   - When done, write a short report (no secrets) to a temporary file and run `bridgectl finish <id> done|failed <file>`. The result goes to Muse.
-5. For "Reject" run `bridgectl reject <id>`. For "Later" do nothing.
+   - When done, write a short report (no secrets) to a temporary file under the headings `## Summary`, `## Changed`, `## Verified`, `## Not done` and `## Needed from the user` (write None where there is nothing to say; list under Verified only what was checked), then run `bridgectl finish <id> done|failed <file>`. The result goes to Muse.
+5. For "Reject" run `bridgectl reject <id>`, with `--reason "..."` if the user gave a reason. For "Later" do nothing.
 6. Then simply end your reply: the hook starts listening again. Do not run `bridgectl watch` yourself.
 
 If a task reports an operation Muse has not verified: after approval, try it on this machine first and report the exact way. A script or new ability goes in as a bounded allowlisted action, approved by the user, before Muse uses it.

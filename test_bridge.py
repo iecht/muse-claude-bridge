@@ -47,7 +47,7 @@ async def run():
         assert (await rpc(c, "initialize", init, Host="evil.example")).status_code in (403, 421)
         assert (await rpc(c, "initialize", init)).status_code == 200
         tools = {t["name"] for t in (await rpc(c, "tools/list", {})).json()["result"]["tools"]}
-        assert tools == {"dispatch_task", "inbox_list", "inbox_read", "inbox_ack", "git_status", "leave_message", "browser"}, tools
+        assert tools == {"dispatch_task", "task_status", "inbox_list", "inbox_read", "inbox_ack", "git_status", "leave_message", "browser"}, tools
         for bad in ({"action": "evaluate", "text": "1"}, {"action": "goto", "url": "https://example.com", "script": "x"}):
             assert (await call(c, "browser", space="t", steps=[bad]))[0]
         assert (await call(c, "browser", space="t", steps=[{"action": "click"}]))[0]
@@ -72,6 +72,14 @@ async def run():
         states = [t["status"] for t in core.items("tasks")]
         assert states.count("done") == core.AUTO_PER_HOUR and states.count("pending_approval") == 4, states
         assert len(core.unannounced()) == 4 and core.unannounced() == []  # each is announced once
+        found = (await call(c, "task_status"))[2]["result"]
+        assert len(found) == len(states) and [t["created"] for t in found] == sorted((t["created"] for t in found), reverse=True)
+        for t in found:
+            assert "instructions" not in t and bool(t["started"]) == bool(t["finished"]) == bool(t["result_inbox_id"]) == (t["status"] == "done"), t
+        one = (await call(c, "task_status", id=found[-1]["id"]))[2]["result"]
+        assert one == found[-1:]
+        assert (await call(c, "task_status", id="../../config"))[0] and (await call(c, "task_status", id="0101-000000-ffffff"))[0]
+        assert core.load("tasks", found[-1]["id"])["status"] == found[-1]["status"]
         args = (tmp / "args").read_text()
         assert args.count("--restricted") == core.AUTO_PER_HOUR and "Bash" not in args and "Edit" not in args
         bodies = [i["body"] for i in core.items("inbox")]
@@ -100,15 +108,53 @@ assert core.load("tasks", cut["id"])["status"] == "failed"
 core._path("tasks", cut["id"]).unlink()
 for i in core.items("inbox"): core._path("inbox", i["id"]).unlink()
 
-# the listening session: the hook wakes it, then claim and finish report to Muse
 ctl = [sys.executable, str(Path(__file__).with_name("bridgectl.py"))]
+# reports: fixed sections, nothing lost, and a cut that says so
+auto, by_hand = {"id": "0101-000000-cccccc", "title": "R", "auto": True}, {"id": "0101-000000-dddddd", "title": "R"}
+whole = "\n".join(f"## {s}\n{s}-text" for s in core.SECTIONS)
+assert core.format_report(by_hand, "done", whole)[0] == whole.replace("-text\n", "-text\n\n")
+assert core.format_report(by_hand, "done", "just text\n## Other\nmore")[0].startswith("## Summary\njust text\n## Other\nmore\n\n## Changed\nNot stated.")
+assert "## Changed\nNone (read-only task)." in core.format_report(auto, "done", "x")[0]
+assert "## Changed\nNone (the task was not run)." in core.format_report(by_hand, "rejected", "x")[0]
+repeated = core.sections("## Summary\na\n## Verified\nb\n## Summary\nc")
+assert repeated["Summary"] == "a" and repeated["Verified"] == "b\n## Summary\nc"
+for size, cut in ((core.MAX_REPORT - 200, False), (core.MAX_REPORT * 3, True)):
+    text = whole.replace("Changed-text", "x" * size)
+    body, was_cut = core.format_report(by_hand, "done", text)
+    assert was_cut == cut == ("REPORT CUT" in body) and len(body) <= core.MAX_REPORT and "Needed from the user-text" in body, (size, len(body))
+all_long, _ = core.format_report(by_hand, "done", "\n".join(f"## {s}\n" + "y" * 30000 for s in core.SECTIONS))
+assert len(all_long) <= core.MAX_REPORT and all(f"## {s}\ny" in all_long for s in core.SECTIONS)
+core.save("tasks", {**by_hand, "created": "2020-01-01T00:00:00+09:00", "status": "running", "project": "demo", "instructions": "x", "done_when": "y"})
+runner.finish(core.load("tasks", by_hand["id"]), "done", whole + "z" * 30000)
+assert "REPORT CUT" in core.items("inbox")[0]["body"]
+r = subprocess.run([*ctl, "result", by_hand["id"]], capture_output=True, text=True, check=True)
+assert "z" * 30000 in r.stdout and "REPORT CUT" not in r.stdout  # the whole report stays on the Mac
+assert (core.HOME / "reports" / f"{by_hand['id']}.md").stat().st_mode & 0o77 == 0
+core._path("tasks", by_hand["id"]).unlink()
+for i in core.items("inbox"): core._path("inbox", i["id"]).unlink()
+
+# a rejection reaches Muse, with the user's reason when there is one
+for extra, want in (([], False), (["--reason", "too\nbroad token=abc123"], True)):
+    rid = core.add_task("demo", "no", "x", "y")["id"]
+    subprocess.run([*ctl, "reject", rid, *extra], check=True, capture_output=True)
+    said = next(i["body"] for i in core.items("inbox") if i["task_id"] == rid)
+    assert core.load("tasks", rid)["status"] == "rejected" and "The user rejected this task." in said and "abc123" not in said
+    assert ("Reason: too broad" in said) == want and "None (the task was not run)." in said
+    core._path("tasks", rid).unlink()
+for i in core.items("inbox"): core._path("inbox", i["id"]).unlink()
+
+# the listening session: the hook wakes it, then claim and finish report to Muse
 tid = core.add_task("demo", "hooked", "x", "y")["id"]
 r = subprocess.run([*ctl, "watch", "--hook"], capture_output=True, text=True, timeout=30)
 assert r.returncode == 2 and tid in r.stderr, r
 (tmp / "report").write_text("ok token=abc123")
 assert subprocess.run([*ctl, "finish", tid, "done", str(tmp / "report")], capture_output=True).returncode != 0
 subprocess.run([*ctl, "claim", tid], check=True, capture_output=True)
+r = subprocess.run([*ctl, "finish", tid, "done", str(tmp / "report")], capture_output=True, text=True)
+assert r.returncode and "Verified" in r.stderr and core.load("tasks", tid)["status"] == "running" and not core.items("inbox"), r
+(tmp / "report").write_text(whole.replace("Summary-text", "ok token=abc123"))
 subprocess.run([*ctl, "finish", tid, "done", str(tmp / "report")], check=True)
+assert core.load("tasks", tid)["started"] and core.load("tasks", tid)["finished"]
 assert core.load("tasks", tid)["status"] == "done" and "abc123" not in core.items("inbox")[0]["body"]
 core._path("tasks", tid).unlink()
 (core.HOME / "announced.json").unlink()

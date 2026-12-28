@@ -17,8 +17,8 @@
 4. 只有用户本人回答“批准”才执行：
    - `bridgectl claim <id>`，然后在任务所属项目目录里执行。
    - 执行中不使用任何连接器（Gmail、Drive 等 MCP 工具）。超出任务描述的操作先问用户。
-   - 结束后把简短报告（不含任何密钥）写到临时文件，运行 `bridgectl finish <id> done|failed <报告文件>`，结果会发给 Muse。
-5. “拒绝”运行 `bridgectl reject <id>`；“稍后”什么都不做。
+   - 结束后把简短报告（不含任何密钥）写到临时文件，用这五个标题：`## Summary`、`## Changed`、`## Verified`、`## Not done`、`## Needed from the user`（没有内容写 None，只有实际检查过的才写进 Verified），再运行 `bridgectl finish <id> done|failed <报告文件>`，结果会发给 Muse。
+5. “拒绝”运行 `bridgectl reject <id>`，用户说了理由就加 `--reason "理由"`；“稍后”什么都不做。
 6. 做完直接结束回复，钩子会自动重新开始监听。不要自己运行 `bridgectl watch`。
 
 任务里申报的是没验证过的操作时：批准后先在本机跑通，报告确切做法。需要脚本或新能力的，做成有边界的白名单动作，经用户批准后 Muse 才能用。
