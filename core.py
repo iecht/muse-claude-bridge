@@ -28,6 +28,8 @@ DEFAULTS = {
     "language": "en",         # of reports, notices and emails: "en" or "zh" (see texts.py)
     "user_name": "",          # what those texts call the user; empty: "the user"
     "notify_session": "",     # the project thread that notifier.py wakes (cse_...); empty: use the listening session
+    "notify_coordinator": "", # the project's coordinating session (cse_...): told when that thread is stuck behind an open question
+    "hide_duty_session": False, # keep that thread's session on the Mac out of the desktop app's sidebar
     "board": str(Path.home() / "Library/Application Support/MUSE/bridge.md"),
 }
 
@@ -177,8 +179,68 @@ def session_start():
         return 0.0
 
 
+# --- the question that the duty thread has open ---
+# AskUserQuestion holds the whole thread until the user answers; new notices only queue up behind it. The hooks in
+# duty/settings.json record that here, so that notifier.py and Muse can tell "asked" from "still in the queue".
+TASK_ID = re.compile(r"\b\d{4}-\d{6}-[0-9a-f]{6}\b")
+
+
+def _question():
+    try:
+        q = json.loads((HOME / "question.json").read_text())
+        return {"open": q["open"] and float(q["open"]), "asked": {i: float(t) for i, t in q["asked"].items()}}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {"open": None, "asked": {}}
+
+
+def question_opened(text):
+    """The thread is about to ask the user. text: the question; the task ids in it count as put to the user."""
+    with locked():
+        t = now().timestamp()
+        q = _question()
+        pending = {i["id"] for i in items("tasks") if i["status"] == "pending_approval"}
+        asked = {**q["asked"], **{i: t for i in TASK_ID.findall(text)}}
+        write_private(HOME / "question.json", json.dumps({"open": t, "asked": {i: v for i, v in asked.items() if i in pending}}))
+
+
+def question_closed():
+    with locked():
+        q = _question()
+        if q["open"]:
+            write_private(HOME / "question.json", json.dumps({**q, "open": None}))
+
+
+def open_question():
+    """Since when a question has been open, in seconds since 1970; None if there is none. A restart closes it."""
+    since = _question()["open"]
+    return since if since and since >= session_start() else None
+
+
+def asked_at(task_id):
+    """When the user was asked about a task; None if not yet, or if a restart took the question away unanswered."""
+    t = _question()["asked"].get(task_id)
+    return t if t and t >= session_start() else None
+
+
+def queue_state(task, tasks):
+    """Why a task still waits for approval, for Muse. Nothing about the other tasks or the question is given away."""
+    if task["status"] != "pending_approval" or not config()["notify_session"]:
+        return {}
+    asked, since = asked_at(task["id"]), open_question()
+    stamp = lambda t: datetime.fromtimestamp(t, JST).isoformat(timespec="seconds")
+    ahead = sum(t["created"] < task["created"] and not t.get("auto") and t["status"] in ("pending_approval", "running") for t in tasks)
+    if asked:
+        return {"waiting": "asked", "waiting_since": stamp(asked), "tasks_ahead": ahead}
+    if since:
+        return {"waiting": "behind_open_question", "waiting_since": stamp(since), "tasks_ahead": ahead}
+    return {"waiting": "not_asked_yet", "waiting_since": task["created"], "tasks_ahead": ahead}
+
+
 def forget(task_id):
     """Let the listening session hear about a task once more. Call with the lock held."""
+    q = _question()
+    if q["asked"].pop(task_id, None):  # the earlier question no longer counts
+        write_private(HOME / "question.json", json.dumps(q))
     path = HOME / "announced.json"
     if path.exists():
         write_private(path, json.dumps(sorted(set(json.loads(path.read_text())) - {task_id})))
@@ -235,12 +297,12 @@ def needs_user(task):
     return task["status"] == "pending_approval" or bool(task["status"] == "running" and task.get("overdue"))
 
 
-def progress(task, inbox):
+def progress(task, inbox, tasks=()):
     """What Muse may see of a task it sent. Times are None when unknown (tasks from before they were recorded)."""
     found = [i["id"] for i in inbox if i.get("task_id") == task["id"]]
     return {**{k: task.get(k) for k in ("id", "title", "project", "read_only", "status", "created", "started", "finished")},
             "interrupted": task.get("interrupted", 0),
-            "result_inbox_id": found[-1] if found else None}
+            "result_inbox_id": found[-1] if found else None, **queue_state(task, tasks)}
 
 
 def post(title, body, task_id=None, mail=False):

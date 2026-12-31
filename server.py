@@ -33,10 +33,11 @@ def dispatch_task(title: Title, instructions: Body, done_when: Title,
 
     read_only=true: for looking things up or summarizing. Runs without approval, with no shell, no edits and no
     access outside the project folder. At most 6 an hour; beyond that it waits for approval.
-    read_only=false: for anything that changes files. Waits for the user's approval on the Mac."""
+    read_only=false: for anything that changes files. Waits for the user's approval on the Mac. The answer then has
+    "waiting", explained in task_status. If it is behind_open_question, tell the user."""
     t = core.add_task(project, title, instructions, done_when, read_only)
     audit.info("dispatch_task %s %s", t["id"], t["status"])
-    return {"id": t["id"], "status": t["status"]}
+    return {"id": t["id"], "status": t["status"], **core.queue_state(t, core.items("tasks"))}
 
 
 @mcp.tool()
@@ -48,11 +49,15 @@ def task_status(id: Annotated[str, Field(max_length=40)] = "") -> list[dict]:
     rejected. started and finished are null until they happen, or when an old task has no record of them.
     interrupted: how often it was cut off. A read-only task runs again by itself once; any other waits for the user's
     approval again. Do not send it a second time.
+    waiting: only for pending_approval. asked: the user has the question and has not decided. not_asked_yet: the user will be
+    asked soon. behind_open_question: the user has not seen this task, because an earlier question from Claude Code has been
+    unanswered since waiting_since; tell the user to answer it in the project thread on claude.ai. tasks_ahead: earlier
+    tasks that are not finished.
     result_inbox_id: the report, for inbox_read; null until there is one."""
     found = [core.load("tasks", id)] if id else core.items("tasks")[::-1][:20]
     audit.info("task_status %s", found[0]["id"] if id else "latest")
-    inbox = core.items("inbox")
-    return [core.progress(t, inbox) for t in found]
+    inbox, tasks = core.items("inbox"), core.items("tasks")
+    return [core.progress(t, inbox, tasks) for t in found]
 
 
 @mcp.tool()

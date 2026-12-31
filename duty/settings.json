@@ -1,5 +1,25 @@
 {
   "inputNeededNotifEnabled": true,
   "agentPushNotifEnabled": true,
-  "disableClaudeAiConnectors": true
+  "disableClaudeAiConnectors": true,
+  "hooks": {
+    "SessionStart": [
+      {"hooks": [{"type": "command", "command": "$HOME/.local/share/muse-bridge/bridgectl question closed", "timeout": 20}]}
+    ],
+    "PreToolUse": [
+      {"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": "$HOME/.local/share/muse-bridge/bridgectl question open", "timeout": 20}]}
+    ],
+    "PostToolUse": [
+      {"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": "$HOME/.local/share/muse-bridge/bridgectl question closed", "timeout": 20}]}
+    ],
+    "PostToolUseFailure": [
+      {"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": "$HOME/.local/share/muse-bridge/bridgectl question closed", "timeout": 20}]}
+    ],
+    "UserPromptSubmit": [
+      {"hooks": [{"type": "command", "command": "$HOME/.local/share/muse-bridge/bridgectl question closed", "timeout": 20}]}
+    ],
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "$HOME/.local/share/muse-bridge/bridgectl question closed", "timeout": 20}]}
+    ]
+  }
 }

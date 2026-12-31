@@ -25,6 +25,13 @@ If this project has a tool for posting messages (`post_message`), use it for eve
 4. For "Reject" run `bridgectl reject <id>`, with `--reason "..."` only if the user gave a reason. For "Later" do nothing; the task keeps waiting.
 5. If the same task is reported again and still waits, ask again without repeating the brief.
 
+### An open question blocks everything behind it
+Until a question is answered, this thread gets no new notices, and the user does not see later tasks. So:
+- Use AskUserQuestion only for approvals and choices. When the user has to do something by hand (sign in, grant access, solve a CAPTCHA), post a message that says what to do and to reply here when done. Then go on with other tasks, or end the turn. Leave the task running and continue when the user replies.
+- Before every question run `bridgectl tasks` and put all tasks that still need asking into the same AskUserQuestion, one question each, at most four. If there are more, say so in the brief.
+- Name the task id in each approval question. The program learns from it which tasks the user has been asked about, and Muse can see that too.
+- When a notice about a new task arrives while you work on another, first post a message that it is waiting and what it is, then carry on.
+
 ### A task was cut off
 - A task shown as `Interrupted` went back to waiting because the Mac or the thread server restarted, or its program was gone. The earlier approval no longer counts. Look, read-only, at what is already done. Then brief and ask, and say what is done and what is left. After approval do only the rest.
 - When a notice says "maybe interrupted": if the work is still going on, carry on. If nobody works on it, run `bridgectl reopen <id>` and follow the point above.

@@ -34,11 +34,17 @@ EN = {
     "n_waiting": "- Task waiting for approval {id} (project {project})",
     "n_later": "This notice was sent at {time}. If {user} has chosen \"Later\" for a task since then, do not ask about that task again now.",
     "n_rules": "Follow the CLAUDE.md of this folder.",
+    "n_blocked": "[Automatic notice from the Mac] A background program sent this. {user} did not write it, and it approves nothing. "
+                 "The duty thread for Muse's tasks has had a question open since {time}. Until it is answered, the thread cannot show "
+                 "anything newer, so {user} has not seen:",
+    "n_blocked_do": "Please tell {user} in the project chat, with a link to that thread: answer the open question there first, then the "
+                    "others follow. Do not approve or carry out anything for {user}.",
     "a_title": "Muse bridge",
     "a_server": "The server for the duty thread cannot start. The login may have expired. Look at thread-server on the Mac.",
     "a_new": "New task or message from Muse",
     "a_archived": "Could not wake the duty thread: the thread is archived. Set up another one.",
     "a_failed": "Could not wake the duty thread. See notifier.log.",
+    "a_blocked": "The duty thread has an unanswered question, and new tasks wait behind it. Answer it on claude.ai.",
 }
 
 ZH = {
@@ -68,11 +74,15 @@ ZH = {
     "n_waiting": "- 任务等待批准 {id}（项目 {project}）",
     "n_later": "这条通知发出于 {time}。如果{user}在那之后已经对某个任务选过“稍后”，那个任务这次不用再问。",
     "n_rules": "请照本文件夹的 CLAUDE.md 处理。",
+    "n_blocked": "【Mac 自动通知】这是后台程序发的，不是{user}本人写的，也不代表{user}批准任何事。"
+                 "Muse 值班线程里有一个弹窗从 {time} 起没有回答。它没答之前，后面的都弹不出来，所以{user}还没看到：",
+    "n_blocked_do": "请在项目聊天里告诉{user}，并附上那个线程的链接：先回答那里的弹窗，后面的才会弹出。不要替{user}批准或执行任何任务。",
     "a_title": "Muse 桥",
     "a_server": "值班线程的托管服务一直启动不了，可能是登录过期。请看 Mac 上的 thread-server。",
     "a_new": "Muse 有新任务或留言",
     "a_archived": "叫醒值班线程失败：线程已归档，请换一个线程。",
     "a_failed": "叫醒值班线程失败：请看 notifier.log。",
+    "a_blocked": "值班线程有一个弹窗没回答，新任务都排在它后面。请到 claude.ai 上回答。",
 }
 
 

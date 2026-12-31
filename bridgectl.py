@@ -1,5 +1,7 @@
 """Local control for the bridge. Run on the Mac; nothing here is reachable by Muse."""
-import argparse, fcntl, os, subprocess, sys, time
+import argparse, fcntl, json, os, re, subprocess, sys, time
+from datetime import timezone
+from pathlib import Path
 
 import core
 import runner
@@ -141,6 +143,67 @@ def finish(a):
     runner.finish(task, a.outcome, text)
 
 
+def as_background(transcript):
+    """Make sure the start of the transcript says that no person runs this session in a terminal. True if it does.
+
+    The desktop app leaves sessions with the entrypoint "sdk-cli" out of its sidebar, and this one has it. But after a
+    restart the older rows come back from claude.ai without that field, and the app looks only at the first 50 rows.
+    So it is put back in one old row, in place of the request id: the same length, because Claude Code is still
+    adding rows to the file."""
+    with open(transcript, "r+b") as f:
+        rows, at = [], 0
+        for row in f.read(1_000_000).split(b"\n")[:50]:
+            rows.append((at, row))
+            at += len(row) + 1
+        if any(re.search(rb'"entrypoint":"sdk-cli"', row) for _, row in rows):
+            return True
+        for at, row in rows:
+            m = re.search(rb'"requestId":"\w{12,}"', row)
+            if not m:
+                continue
+            new = row[:m.start()] + b'"entrypoint":"sdk-cli"'.ljust(len(m[0])) + row[m.end():]
+            try:
+                old = json.loads(row)
+                fits = old.pop("requestId", None) and json.loads(new) == {**old, "entrypoint": "sdk-cli"}
+            except ValueError:
+                continue
+            if fits:
+                f.seek(at)
+                f.write(new)
+                return True
+    return False
+
+
+def hide(transcript):
+    """Keep this session out of the desktop app's sidebar on this Mac. It keeps running and still gets messages.
+
+    If its background mark cannot be restored, archive it as the app does. That lasts until the user writes in the
+    thread, so the hooks repeat it. The copy on claude.ai is not touched."""
+    if as_background(transcript):
+        return
+    folder = transcript.with_suffix("")
+    folder.mkdir(mode=0o700, exist_ok=True)
+    at = core.now().astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    core.write_private(folder / "archived.json", json.dumps({"archived": True, "at": at, "by": "sdk"}))
+
+
+def question(a):
+    """Called by the hooks in duty/settings.json. Must never disturb the session, so every error is swallowed."""
+    try:
+        event = {}
+        try:
+            event = json.load(sys.stdin)
+        finally:
+            if a.state == "open":
+                core.question_opened(json.dumps(event.get("tool_input", {}), ensure_ascii=False))
+            else:
+                core.question_closed()
+        if core.config()["hide_duty_session"]:
+            hide(Path(event["transcript_path"]))
+    except Exception as e:
+        print(f"question: {type(e).__name__}", file=sys.stderr)
+
+
 def new_key(a):
     subprocess.run(["/usr/bin/pbcopy"], input=core.new_key(), text=True, check=True)
     print("New key copied to the clipboard. The old key no longer works. Paste it only into Muse's secure field.")
@@ -169,6 +232,8 @@ def main():
     x = s.add_parser("reopen", help="put a claimed task that was cut off back to waiting for approval"); x.add_argument("id"); x.set_defaults(f=reopen)
     x = s.add_parser("finish", help="send the result of a claimed task to Muse")
     x.add_argument("id"); x.add_argument("outcome", choices=["done", "failed"]); x.add_argument("report"); x.set_defaults(f=finish)
+    x = s.add_parser("question", help="for the hooks in duty/settings.json: a question to the user opened or closed")
+    x.add_argument("state", choices=["open", "closed"]); x.set_defaults(f=question)
     s.add_parser("new-key", help="create a key and copy it").set_defaults(f=new_key)
     a = p.parse_args()
     try:

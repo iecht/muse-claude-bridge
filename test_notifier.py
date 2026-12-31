@@ -134,6 +134,36 @@ s, _ = run(9000, events=[(100, close("running")), (700, overdue), (6000, lambda:
 near(s, [0, 1300, 4900])
 assert core.T["n_overdue"].split("{")[0] in sends[1][2] and all("SECRET" not in t for _, _, t in sends)
 
+# An open question holds the thread: the coordinating session hears once what waits behind it, reminders do not pile up,
+# and after the answer the thread gets some time to read what queued up.
+sent_to = []
+question = lambda t, asked=(): lambda: core.write_private(  # noqa: E731
+    core.HOME / "question.json", core.json.dumps({"open": t and START + t, "asked": {i: START + 1 for i in asked}}))
+real_tell = notifier.tell_blocked
+
+
+def later():
+    run.second = core.add_task("demo", "SECRET SECOND", "do y", "done")["id"]
+
+
+def tell(state, since):
+    keep, notifier.send = notifier.send, lambda text, to="": sent_to.append((int(clock[0] - START), to, text)) or ""
+    real_tell(state, since)
+    notifier.send = keep
+
+
+notifier.tell_blocked = tell
+s, a = run(5 * 3600, events=[(50, lambda: question(50, [run.task])()), (1000, later), (4 * 3600, question(None))])
+assert a == [] and [to for _, to, _ in sent_to] == ["notify_coordinator"] * 2, sent_to
+near([t for t, _, _ in sent_to], [1000, 1000 + 3 * 3600])
+assert run.second in sent_to[0][2] and run.task not in sent_to[0][2] and "SECRET" not in sent_to[0][2]
+near(s, [0, 1000, 4 * 3600 + 600])  # the first task, the second one, then one reminder for both
+sent_to.clear()
+run(3600, events=[(50, lambda: question(50, [run.task])())])
+assert sent_to == []                # nothing waits behind it
+question(None)()
+notifier.tell_blocked = real_tell
+
 # Restarts keep the plan: no burst of reminders, and the next reminder comes when it was due.
 run(700)
 for stop in range(1000, 4000, 300):

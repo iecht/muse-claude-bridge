@@ -7,6 +7,7 @@ documented command `claude -p --cloud <session-id>`, which queues one message an
 
 The notice holds only ids and fixed text. Titles and bodies are left out: Muse wrote them."""
 import json, re, subprocess, sys, time
+from datetime import datetime
 from pathlib import Path
 
 import core
@@ -19,6 +20,8 @@ STABLE = 90                   # seconds the thread server must be up before a re
 ALERT_AFTER = 3               # failed attempts before a notification on the Mac
 REMIND_AFTER = 600            # seconds a task may wait for approval before the first reminder
 REPEAT = 3600                 # seconds between repeated reminders and notifications
+BLOCK_GRACE = 180             # seconds a question may be open before the coordinating session hears what waits behind it
+BLOCK_REPEAT = 3 * 3600       # seconds before it hears the same again
 SERVER_CHECK = 60             # seconds between looks at the thread server
 SERVER_GRACE = 300            # seconds the thread server may be unstable before a notification
 SERVER = "local.muse-bridge.thread-server"
@@ -48,14 +51,15 @@ def state_path():
 
 def load_state():
     """When to remind and when the Mac was last notified, kept so that a restart does not repeat notifications.
-    tasks: id -> time of the next reminder. server: time of the last notification. send: the same for a sending
+    tasks: id -> time of the next reminder. blocked: what the coordinating session was last told, and when. server: time of the last notification. send: the same for a sending
     failure, and whether it was about an archived thread. A lost file is safe: every wait starts over."""
     try:
         old = json.loads(state_path().read_text())
         return {"tasks": {i: float(t) for i, t in old["tasks"].items()}, "server": float(old["server"]),
-                "send": {"at": float(old["send"]["at"]), "archived": bool(old["send"]["archived"])}}
+                "send": {"at": float(old["send"]["at"]), "archived": bool(old["send"]["archived"])},
+                "blocked": {"at": float(old.get("blocked", {}).get("at", 0)), "ids": list(old.get("blocked", {}).get("ids", []))}}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return {"tasks": {}, "server": 0.0, "send": {"at": 0.0, "archived": False}}
+        return {"tasks": {}, "server": 0.0, "send": {"at": 0.0, "archived": False}, "blocked": {"at": 0.0, "ids": []}}
 
 
 def save_state(state):
@@ -113,11 +117,40 @@ def compose(new, again=()):
     return "\n".join(lines)
 
 
-def send(text):
+def behind(since):
+    """What arrived behind a question that has been open since then, and so has not reached the user."""
+    stamp = datetime.fromtimestamp(since, core.JST).isoformat(timespec="seconds")
+    return [i for i in core.waiting()
+            if (not core.asked_at(i["id"]) if i.get("status") == "pending_approval"
+                else i.get("status") != "running" and (i.get("finished") or i["created"]) > stamp)]
+
+
+def tell_blocked(state, since):
+    """Tell the coordinating session what waits behind an open question: once for each new item, then every few hours."""
+    now, told = time.time(), state["blocked"]
+    if now - since < BLOCK_GRACE:
+        return
+    waiting = behind(since)
+    ids = [i["id"] for i in waiting]
+    if not ids or (set(ids) <= set(told["ids"]) and now - told["at"] < BLOCK_REPEAT):
+        return
+    t = core.T
+    text = "\n".join([t["n_blocked"].format(time=f"{datetime.fromtimestamp(since, core.JST):%m-%d %H:%M}"),
+                      *[t["n_message" if "project" not in i else "n_finished" if i.get("tell_user") else "n_waiting"]
+                        .format(id=i["id"], project=i.get("project")) for i in waiting], t["n_blocked_do"]])
+    error = send(text, "notify_coordinator")
+    log(f"blocked {' '.join(ids)}: {error or 'told the coordinating session'}")
+    if error:  # no such session, or it cannot be reached: say so on the Mac, or nobody would know
+        alert(t["a_blocked"])
+    state["blocked"] = {"at": now, "ids": ids}
+    save_state(state)
+
+
+def send(text, to="notify_session"):
     """Return an empty string on success, else a short reason."""
-    session = core.config().get("notify_session", "")
+    session = core.config().get(to, "")
     if not SESSION_RE.match(session):
-        return "notify_session is not set in config.json"
+        return f"{to} is not set in config.json"
     try:
         r = subprocess.run([str(CLAUDE), "-p", "--cloud", session, "--output-format", "json"], input=text,
                            text=True, capture_output=True, timeout=120, cwd=core.HOME)
@@ -161,6 +194,7 @@ def main():
     again = set()  # tasks that were sent before and are being sent again as a reminder
     started = restarted(None)
     stable_at, next_check = time.time(), 0.0
+    was_open = False
     log("started")
     while True:
         now = time.time()
@@ -168,7 +202,16 @@ def main():
             started = restarted(started)
             seen -= {t["id"] for t in core.items("tasks") if t["status"] == "pending_approval"}
 
-        due = due_tasks(state)
+        since = core.open_question()
+        if since:
+            tell_blocked(state, since)
+        elif state["blocked"]["ids"] or was_open:  # answered: the thread now reads what queued up, so do not remind at once
+            state["blocked"] = {"at": 0.0, "ids": []}
+            state["tasks"] = {i: max(t, now + REMIND_AFTER) for i, t in state["tasks"].items()}
+            save_state(state)
+        was_open = bool(since)
+
+        due = [] if since else due_tasks(state)  # reminders would only pile up behind the question
         if due:
             again |= set(due) & seen
             seen -= set(due)  # the thread is told again; no Mac notification, which would only repeat it

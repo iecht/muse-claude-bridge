@@ -244,6 +244,45 @@ assert core.check_running() == [tid] and core.check_running() == []
 half = core.load("tasks", tid)
 assert half["status"] == "pending_approval" and half["interrupted"] == 1 and "started" not in half
 assert [t["id"] for t in core.unannounced()] == [tid] and core.progress(half, [])["interrupted"] == 1
+
+# --- why a task waits: a question the user has not answered holds back everything behind it ---
+import io, types, bridgectl  # noqa: E402
+hook = lambda state, text="": (setattr(sys, "stdin", io.StringIO(json.dumps({"tool_input": {"questions": [{"question": text}]}}))),  # noqa: E731
+                               bridgectl.question(types.SimpleNamespace(state=state)))
+why = lambda t: core.queue_state(core.load("tasks", t["id"]), core.items("tasks")).get("waiting")  # noqa: E731
+core.save_config({**core.config(), "notify_session": ""})
+one, two = (core.add_task("demo", n, "do", "done") for n in ("one", "two"))
+assert why(one) is None                                    # no duty thread, nothing to say
+core.save_config({**core.config(), "notify_session": "cse_0123456789abc"})
+assert (why(one), why(two)) == ("not_asked_yet",) * 2
+hook("open", f"Approve {one['id']}?")
+assert (why(one), why(two)) == ("asked", "behind_open_question") and core.open_question()
+hook("closed")
+assert (why(one), why(two)) == ("asked", "not_asked_yet") and core.open_question() is None
+hook("open", f"Approve {two['id']}?")
+os.utime(core.HOME / "thread-server.started", (time.time() + 5,) * 2) if (core.HOME / "thread-server.started").exists() else None
+sys.stdin = io.StringIO("not json")
+bridgectl.question(types.SimpleNamespace(state="open"))   # a broken hook input does no harm
+talk = core.HOME / "talk.jsonl"
+talk.write_text('{"type":"user"}\n')
+for on in (False, True):                                 # the mark that keeps the session out of the app's sidebar
+    core.save_config({**core.config(), "hide_duty_session": on})
+    sys.stdin = io.StringIO(json.dumps({"transcript_path": str(talk)}))
+    bridgectl.question(types.SimpleNamespace(state="closed"))
+    assert (core.HOME / "talk" / "archived.json").exists() == on
+assert json.loads((core.HOME / "talk" / "archived.json").read_text())["archived"] is True
+old = '{"type":"user","text":"\\"requestId\\":"}\n{"type":"assistant","requestId":"req_011CiUDkBD96MiKqx9Exqm1V","n":1}\n{"cut'
+talk.write_text(old)
+assert bridgectl.as_background(talk) and bridgectl.as_background(talk)  # in place, once, and nothing else changes
+new = talk.read_text()
+assert len(new) == len(old) and new.count("sdk-cli") == 1 and new.split("\n")[::2] == old.split("\n")[::2]
+assert json.loads(new.split("\n")[1]) == {"type": "assistant", "entrypoint": "sdk-cli", "n": 1}
+core.claim_task(one["id"], "running")
+assert why(one) is None
+for t in (one, two):
+    core._path("tasks", t["id"]).unlink()
+core.save_config({**core.config(), "notify_session": "", "hide_duty_session": False})
+
 core.boot_time = lambda: 0.0
 gone = subprocess.Popen(["true"]); gone.wait()
 begun(5, pid=os.getpid())

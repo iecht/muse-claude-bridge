@@ -27,6 +27,13 @@ You need Claude Code at `~/.local/bin/claude`, signed in to claude.ai, and the X
 
 The session in `listener/` stops listening once `notify_session` is set, so nothing is handled twice.
 
+## Two optional settings
+
+Both go in `state/config.json`.
+
+- `"notify_coordinator": "cse_..."`: the project's coordinating session. While the thread waits for an answer from you, nothing else reaches it. With this set, the coordinator is told that something is queued.
+- `"hide_duty_session": true`: keeps the session out of the desktop app's sidebar on this Mac. The app hides background sessions by a field at the start of their history file. After a restart that history comes back from claude.ai without the field, so the session shows up as if you had opened it in a terminal. The hooks put the field back in one old row. If that is not possible, they archive the session on this Mac instead. The session keeps running. This relies on how the app works today, so an update may change it.
+
 ## Change or stop it
 
 - Another thread: stop the thread server, repeat steps 3 to 7.
